@@ -1,4 +1,5 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync,
+         rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, sep } from 'node:path';
 
@@ -31,7 +32,13 @@ export function needsStaging(path: string): boolean {
 
 /**
  * Copy an export into a local cache, minus media. Returns the staged path.
- * Idempotent: an already-staged export is reused rather than re-copied.
+ *
+ * Staged atomically: the copy lands in a temporary directory and is renamed
+ * into place only once it completes. Copying 157 small files off a Drive mount
+ * takes minutes — each cold read is a network fetch — so an interrupted run is
+ * entirely normal. Writing straight to the final path left a half-copied tree
+ * that `existsSync` then treated as a finished cache forever, and the export
+ * was ingested with most of its files missing.
  */
 export function stageExport(srcDir: string, cacheRoot: string): string {
   const name = basename(srcDir);
@@ -40,7 +47,14 @@ export function stageExport(srcDir: string, cacheRoot: string): string {
   if (existsSync(dest)) return dest;
 
   mkdirSync(cacheRoot, { recursive: true });
-  cpSync(srcDir, dest, {
+  // Clear anything a previously killed run left behind.
+  for (const e of readdirSync(cacheRoot)) {
+    if (e.startsWith(`${name}.partial-`)) {
+      rmSync(join(cacheRoot, e), { recursive: true, force: true });
+    }
+  }
+  const tmp = join(cacheRoot, `${name}.partial-${process.pid}`);
+  cpSync(srcDir, tmp, {
     recursive: true,
     filter: (src) => {
       const rel = src.slice(srcDir.length + 1);
@@ -53,6 +67,8 @@ export function stageExport(srcDir: string, cacheRoot: string): string {
       return isDir || COPIED_EXTENSIONS.some((e) => src.toLowerCase().endsWith(e));
     },
   });
+  // Only now is the copy complete enough to be reused.
+  renameSync(tmp, dest);
 
   return dest;
 }

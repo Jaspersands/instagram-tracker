@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { needsStaging, stageExport } from '../../src/auto/staging.js';
 
 describe('needsStaging', () => {
@@ -75,5 +75,35 @@ describe('stageExport', () => {
     writeFileSync(join(src, 'x.json'), '{}');
     const staged = stageExport(src, mkdtempSync(join(tmpdir(), 'cache-')));
     expect(staged).toContain('meta-2026-Sep-08-18-57-05');
+  });
+});
+
+describe('an interrupted staging must not become the cache', () => {
+  it('leaves nothing at the final path when the copy is cut short', () => {
+    const src = mkdtempSync(join(tmpdir(), 'src-'));
+    mkdirSync(join(src, 'connections'), { recursive: true });
+    writeFileSync(join(src, 'connections', 'a.json'), '{}');
+    const cache = mkdtempSync(join(tmpdir(), 'cache-'));
+
+    // Simulate a run killed mid-copy: a partial directory left behind.
+    const partial = join(cache, `${basename(src)}.partial-999`);
+    mkdirSync(join(partial, 'connections'), { recursive: true });
+
+    const dest = stageExport(src, cache);
+    // The stale partial is cleared, and the real copy is complete.
+    expect(existsSync(partial)).toBe(false);
+    expect(existsSync(join(dest, 'connections', 'a.json'))).toBe(true);
+    expect(readdirSync(cache).filter((n) => n.includes('.partial-'))).toEqual([]);
+  });
+
+  it('reuses a finished copy without re-reading the source', () => {
+    const src = mkdtempSync(join(tmpdir(), 'src-'));
+    writeFileSync(join(src, 'a.json'), '{}');
+    const cache = mkdtempSync(join(tmpdir(), 'cache-'));
+    const first = stageExport(src, cache);
+    writeFileSync(join(first, 'marker.json'), '{}');
+    const second = stageExport(src, cache);
+    expect(second).toBe(first);
+    expect(existsSync(join(second, 'marker.json'))).toBe(true);
   });
 });
