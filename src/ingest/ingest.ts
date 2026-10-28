@@ -18,6 +18,32 @@ export async function hashFile(path: string): Promise<string> {
  * relative paths and sizes — deterministic, and it never reads file contents
  * (these trees live on a network-backed Drive mount).
  */
+/**
+ * How many files an unzipped export actually contains on disk.
+ *
+ * A Google Drive transfer creates the whole folder tree before it downloads
+ * anything into it, so a sweep can arrive to find real directories and zero
+ * files. Ingesting that records a snapshot with no followers, which then
+ * becomes the baseline every later export is diffed against.
+ */
+export function countExportFiles(path: string): number {
+  let isDir = false;
+  try { isDir = statSync(path).isDirectory(); } catch { return 1; }
+  if (!isDir) return 1;
+  let n = 0;
+  const walk = (dir: string) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      if (e.isDirectory()) walk(join(dir, e.name));
+      else if (e.isFile()) n++;
+    }
+  };
+  walk(path);
+  return n;
+}
+
 export async function fingerprintExport(path: string): Promise<string> {
   let isDir = false;
   try { isDir = statSync(path).isDirectory(); } catch { isDir = false; }
@@ -83,7 +109,13 @@ export function takenAtFromPath(path: string, mtimeSeconds: number): number {
 export async function ingestArchive(
   db: Db,
   zipPath: string,
-): Promise<{ snapshotId: number; skipped: boolean }> {
+): Promise<{ snapshotId: number; skipped: boolean; notReady?: boolean }> {
+  // Still syncing: come back on the next sweep rather than recording an empty
+  // snapshot that would poison every future diff.
+  if (countExportFiles(zipPath) === 0) {
+    return { snapshotId: -1, skipped: true, notReady: true };
+  }
+
   const sha = await fingerprintExport(zipPath);
 
   const existing = db.prepare('SELECT id FROM snapshot WHERE sha256 = ?').get(sha) as

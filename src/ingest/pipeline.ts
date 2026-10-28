@@ -34,6 +34,14 @@ export async function ingestAndDerive(db: Db, zipPath: string) {
   // people who never left.
   const suspicious = looksIncomplete(prev.followsMe.size, next.followsMe.size);
   if (suspicious) {
+    // Meta's scheduled transfers can deliver only what changed since the last
+    // one: October's followers_1.json held 5 new followers, not the 1,115 the
+    // account has. Suppressing the diff is not enough — leaving the partial
+    // follow graph in place makes it the baseline for the *next* export, which
+    // would then report a thousand people as newly gained. Drop the follow
+    // graph and keep the snapshot's interactions, which are genuinely additive.
+    db.prepare('DELETE FROM follow_edge WHERE snapshot_id = ?').run(snapshotId);
+    db.prepare('DELETE FROM snapshot WHERE id = ?').run(snapshotId);
     return { snapshotId, skipped, lost: [] as string[], gained: [] as string[], linked, suspicious };
   }
 

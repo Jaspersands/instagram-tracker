@@ -105,3 +105,40 @@ describe('findInputs', () => {
     expect(archives[0].path).toContain('instagram-jasper_sands-2026-09-08');
   });
 });
+
+describe('exports that are not safe to treat as snapshots', () => {
+  it('does not ingest a tree that has no files yet', async () => {
+    // A Drive transfer builds the folder structure before downloading into it.
+    const dir = mkdtempSync(join(tmpdir(), 'half-'));
+    const root = join(dir, 'instagram-jasper_sands-2026-11-08-cccccccc');
+    mkdirSync(join(root, 'connections', 'followers_and_following'), { recursive: true });
+    const db = openDb(':memory:');
+    const r = await ingestAndDerive(db, root);
+    expect(r.skipped).toBe(true);
+    expect((db.prepare('SELECT COUNT(*) c FROM snapshot').get() as any).c).toBe(0);
+  });
+
+  it('refuses to let a partial follower list become the next baseline', async () => {
+    const db = openDb(':memory:');
+    const many = Array.from({ length: 200 }, (_, i) => f(`user${i}`, 100 + i));
+    await ingestAndDerive(db, makeDir({
+      'connections/followers_and_following/followers_1.json':
+        { relationships_followers: many },
+    }, 'instagram-jasper_sands-2026-09-08-aaaaaaaa'));
+
+    // Meta's incremental transfer: only the handful gained since last time.
+    const r = await ingestAndDerive(db, makeDir({
+      'connections/followers_and_following/followers_1.json':
+        { relationships_followers: [f('brand_new', 999)] },
+    }, 'instagram-jasper_sands-2026-10-08-bbbbbbbb'));
+
+    expect(r.suspicious).toBe(true);
+    expect(r.lost).toEqual([]);
+    // The partial export must not survive as a snapshot, or the next export
+    // diffs against 1 follower and reports 200 people as newly gained.
+    expect((db.prepare('SELECT COUNT(*) c FROM snapshot').get() as any).c).toBe(1);
+    const left = db.prepare(
+      "SELECT COUNT(*) c FROM follow_edge WHERE direction='follows_me'").get() as any;
+    expect(left.c).toBe(200);
+  });
+});
