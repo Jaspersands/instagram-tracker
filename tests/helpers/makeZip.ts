@@ -19,9 +19,11 @@ export function makeZip(files: Record<string, unknown>): string {
 }
 
 /** Build an *unzipped* export tree on disk — how Meta delivers to Google Drive. */
-export function makeDir(files: Record<string, unknown>): string {
+export function makeDir(files: Record<string, unknown>, name?: string): string {
   const dir = mkdtempSync(join(tmpdir(), 'igdir-'));
-  const root = join(dir, 'instagram-jasper_sands-2026-09-08-jBKMGcaq');
+  // The folder name carries the export's identity (owner + date), so a test
+  // that needs two *different* exports must give them different names.
+  const root = join(dir, name ?? 'instagram-jasper_sands-2026-09-08-jBKMGcaq');
   mkdirSync(root, { recursive: true });
   for (const [rel, value] of Object.entries(files)) {
     const full = join(root, rel);

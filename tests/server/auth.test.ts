@@ -150,6 +150,15 @@ describe('the server with a password set', () => {
     });
     expect(r.statusCode).toBe(401);
   });
+
+  it('clears the cookie and redirects to / on logout', async () => {
+    const { app: a } = app();
+    const r = await a.inject({ method: 'GET', url: '/logout' });
+    expect(r.statusCode).toBe(303);
+    expect(r.headers.location).toBe('/');
+    const cookie = String(r.headers['set-cookie']);
+    expect(cookie).toContain('Max-Age=0');
+  });
 });
 
 describe('the server with no password set', () => {

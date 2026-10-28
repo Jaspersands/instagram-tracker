@@ -4,7 +4,7 @@ import { ingestAndDerive } from '../ingest/pipeline.js';
 import { backupDb } from '../backup/backup.js';
 import { ingestCapture } from '../ingest/ingest.js';
 import { isCaptureFile } from '../parse/capture.js';
-import { isExportArchive, isExportDir } from '../auto/discover.js';
+import { isExportArchive, isExportDir, nestedExports } from '../auto/discover.js';
 import { resolveIdentities, applyIdentities } from '../derive/identity.js';
 
 /**
@@ -22,10 +22,32 @@ export function watchFolder(
     // Downloads folders are large and deep. Exports land at the top level, or one
     // level down inside a dated folder for a scheduled cloud transfer — watching
     // an 11GB tree recursively would burn file handles for nothing.
-    depth: 2,
+    // Deep enough to reach a nested export: the Drive mount puts one at
+    // <root>/My Drive/meta-<date>/instagram-<user>-<date>-<id>.
+    depth: 3,
     // Skip dotfiles and the package trees that dominate a Downloads folder.
     ignored: (p: string) => /(^|\/)\.[^/]|\/node_modules\//.test(p),
     awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 200 },
+  });
+
+  // A Drive transfer arrives as a directory, and chokidar only fires 'add' for
+  // files — so the export-folder branch below was unreachable for exactly the
+  // case this exists to handle. Directories come through 'addDir'.
+  watcher.on('addDir', async (dirPath: string) => {
+    const name = dirPath.split('/').pop() ?? '';
+    if (!isExportDir(name)) return;
+    // A wrapper fires before its children; let findInputs/refresh handle those.
+    if (nestedExports(dirPath).length) return;
+    try {
+      const r = await ingestAndDerive(db, dirPath);
+      if (!r.skipped) {
+        onIngest({ zipPath: dirPath, lost: r.lost });
+        const b = backupDb(db);
+        console.log(b.path ? `  backed up to ${b.path}` : `  backup failed: ${b.reason}`);
+      }
+    } catch (err) {
+      console.error(`failed to ingest ${dirPath}:`, err);
+    }
   });
 
   watcher.on('add', async (zipPath: string) => {

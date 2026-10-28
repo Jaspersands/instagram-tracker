@@ -91,7 +91,7 @@ button.btn.primary, a.btn.primary {
 button.btn.primary:hover:not(:disabled) { filter:brightness(1.08); }
 button.btn.danger { color:var(--bad); border-color:var(--line-2); }
 button.btn:disabled { opacity:.5; cursor:not-allowed; }
-button.btn.sm { padding:5px 10px; font-size:13px; }
+button.btn.sm, a.btn.sm { padding:5px 10px; font-size:13px; }
 
 /* ---------------------------------------------------------------- cards */
 .card {
@@ -305,6 +305,7 @@ svg line.axis { stroke:var(--axis); stroke-width:1; }
     <div class="brand">Instagram Tracker <span id="whoami"></span></div>
     <div class="spacer"></div>
     <button class="btn sm" id="refresh">Check folders for new data</button>
+    <a class="btn sm" id="lock-btn" href="/logout" title="Lock dashboard and require password">Lock</a>
   </div>
   <nav id="tabs" role="tablist"></nav>
 </div>

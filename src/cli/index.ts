@@ -234,6 +234,28 @@ switch (cmd) {
       + (loadAuth() ? '  (password required)' : '  (loopback only, no password set)'));
     console.log(`watching:\n  ${dirs.join('\n  ')}`);
 
+    // Events alone are not enough. A Drive transfer can land while the Mac is
+    // asleep, sync hours after it is created, or appear inside a folder that
+    // already existed — none of which reliably produces a filesystem event.
+    // A periodic sweep is what actually makes "it just shows up" true.
+    const sweepMinutes = Number(process.env.IG_SWEEP_MINUTES ?? 60);
+    const sweep = async (why: string) => {
+      try {
+        const r = await refreshAll(db, dirs);
+        const fresh = r.archives.filter((a) => !a.skipped);
+        if (fresh.length) {
+          console.log(`sweep (${why}): ingested ${fresh.map((a) => a.name).join(', ')}`);
+          const msg = unfollowerMessage(r.newUnfollowers);
+          if (msg) notify('Instagram Tracker', msg);
+        }
+      } catch (err) {
+        console.error(`sweep (${why}) failed:`, err);
+      }
+    };
+    void sweep('startup');
+    if (sweepMinutes > 0) setInterval(() => void sweep('periodic'), sweepMinutes * 60_000);
+    console.log(`sweeping every ${sweepMinutes} min`);
+
     await watchFolder(db, dirs, ({ zipPath, lost, captured, linked }) => {
       console.log(`ingested ${zipPath}`);
       if (captured !== undefined) console.log(`  ${captured} inbound row(s) captured`);

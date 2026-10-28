@@ -1,6 +1,7 @@
 import { randomBytes, scryptSync, timingSafeEqual, createHmac } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Password protection for the dashboard.
@@ -26,8 +27,13 @@ export interface AuthFile {
   createdAt: number;
 }
 
+const here = dirname(fileURLToPath(import.meta.url));
+const projectRoot = resolve(here, '../..');
+
 export function authPath(env: NodeJS.ProcessEnv = process.env): string {
-  return env.IG_AUTH ?? 'data/auth.json';
+  if (env.IG_AUTH) return env.IG_AUTH;
+  if (existsSync('data/auth.json')) return 'data/auth.json';
+  return resolve(projectRoot, 'data/auth.json');
 }
 
 export function hashPassword(password: string, salt = randomBytes(16).toString('hex')): { salt: string; hash: string } {

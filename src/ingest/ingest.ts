@@ -93,6 +93,18 @@ export async function ingestArchive(
   const now = Math.floor(Date.now() / 1000);
   const takenAt = takenAtFromPath(zipPath, Math.floor(statSync(zipPath).mtimeMs / 1000));
 
+  // The content hash covers relative paths, so the same export ingested once as
+  // a wrapper and once as the inner folder hashes differently and would land
+  // twice. An export's real identity is who it belongs to and when it was
+  // taken, so check that too.
+  const pathOwner = ownerFromPath(zipPath);
+  if (pathOwner) {
+    const sameExport = db.prepare(
+      'SELECT id FROM snapshot WHERE taken_at = ? AND owner = ?',
+    ).get(takenAt, pathOwner) as { id: number } | undefined;
+    if (sameExport) return { snapshotId: sameExport.id, skipped: true };
+  }
+
   const snapshotId = Number(
     db.prepare(
       `INSERT INTO snapshot (taken_at, ingested_at, source, sha256, archive_path, owner)

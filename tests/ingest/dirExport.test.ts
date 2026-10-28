@@ -68,11 +68,11 @@ describe('ingesting an unzipped export folder', () => {
     await ingestAndDerive(db, makeDir({
       'connections/followers_and_following/followers_1.json':
         { relationships_followers: [f('alice', 100), f('bob', 200)] },
-    }));
+    }, 'instagram-jasper_sands-2026-09-08-aaaaaaaa'));
     const r = await ingestAndDerive(db, makeDir({
       'connections/followers_and_following/followers_1.json':
         { relationships_followers: [f('alice', 100)] },
-    }));
+    }, 'instagram-jasper_sands-2026-10-08-bbbbbbbb'));
     expect(r.lost).toEqual(['bob']);
     expect(unfollowers(db, NOW).map((u) => u.username)).toEqual(['bob']);
   });

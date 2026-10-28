@@ -47,7 +47,8 @@ export function buildServer(db: Db, opts: ServerOptions = {}): FastifyInstance {
   // response — is served without a valid session once a password is set.
   if (auth) {
     app.addHook('onRequest', (req, reply, done) => {
-      if (req.url === '/login' || req.url.startsWith('/login?')) return done();
+      if (req.url === '/login' || req.url.startsWith('/login?') ||
+          req.url === '/logout' || req.url.startsWith('/logout?')) return done();
       if (validSession(readCookie(req.headers.cookie, COOKIE), auth)) return done();
 
       if (req.method === 'GET' && !req.url.startsWith('/api/')) {
@@ -78,6 +79,15 @@ export function buildServer(db: Db, opts: ServerOptions = {}): FastifyInstance {
       const https = req.headers['x-forwarded-proto'] === 'https' || !!opts.secureCookies;
       reply.header('set-cookie', sessionCookie(mintSession(auth), https))
         .redirect('/', 303);
+    });
+
+    app.all('/logout', (req, reply) => {
+      const https = req.headers['x-forwarded-proto'] === 'https' || !!opts.secureCookies;
+      const bits = [
+        `${COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0',
+      ];
+      if (https) bits.push('Secure');
+      reply.header('set-cookie', bits.join('; ')).redirect('/', 303);
     });
   }
 

@@ -89,6 +89,26 @@ function safeReaddir(dir: string): string[] {
 
 export interface Found { path: string; mtime: number }
 
+/**
+ * Export folders nested directly inside another export folder.
+ *
+ * Meta changed shape between transfers: September created a new
+ * `meta-<date>` wrapper, October reused that same wrapper and dropped a second
+ * `instagram-<user>-<date>-<id>` inside it. Ingesting the wrapper would merge
+ * both months' follower lists into one snapshot, and a union shows nobody
+ * leaving — a silently wrong answer, which is worse than no answer. So when a
+ * wrapper holds exports, each inner export is treated as its own snapshot.
+ */
+export function nestedExports(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && isExportDir(e.name))
+      .map((e) => join(dir, e.name));
+  } catch {
+    return [];
+  }
+}
+
 export function newestFirst(files: Found[]): Found[] {
   return [...files].sort((a, b) => b.mtime - a.mtime);
 }
@@ -121,8 +141,15 @@ export function findInputs(dirs: string[] = candidateDirs()): {
       const full = join(dir, e.name);
 
       if (e.isDirectory()) {
-        if (isExportDir(e.name)) archives.push({ path: full, mtime: safeMtime(full) });
-        else if (depth > 0) scan(full, depth - 1);
+        if (isExportDir(e.name)) {
+          // A wrapper holding exports contributes its children, not itself.
+          const inner = nestedExports(full);
+          if (inner.length) {
+            for (const p of inner) archives.push({ path: p, mtime: safeMtime(p) });
+          } else {
+            archives.push({ path: full, mtime: safeMtime(full) });
+          }
+        } else if (depth > 0) scan(full, depth - 1);
       } else if (e.isFile()) {
         if (isExportArchive(e.name)) archives.push({ path: full, mtime: safeMtime(full) });
         else if (isCaptureName(e.name)) captures.push({ path: full, mtime: safeMtime(full) });
