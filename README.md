@@ -294,9 +294,20 @@ but appear in none of your captures), and reciprocity.
 
 ## Pulling what the export leaves out
 
-Some things are simply absent from the export at every account tier: who liked
-your posts, who commented on them, and which real account is behind each DM
-thread. Those come from Instagram's private API, and the **Data** tab runs it for
+**Scheduled exports cannot detect unfollowers.** Meta's recurring transfers are
+incremental: October's `followers_1.json` held **5 entries** — all of them
+people who followed in the previous three weeks — for an account with 1,115
+followers. A list of who is *new* cannot be diffed against a list of who you
+*have*, so only the first export of a schedule is ever complete. Pull
+**"Followers and following"** instead: the private API returns the whole list
+in 10-20 requests (a page carries 100-200 users), and that pull produces a real
+snapshot — follow edges in both directions, rename detection, and the same
+collapse guard an export gets. An interrupted pull returns a short list, which
+is discarded rather than read as a mass unfollowing.
+
+Some other things are simply absent from the export at every account tier: who
+liked your posts, who commented on them, and which real account is behind each
+DM thread. Those come from Instagram's private API, and the **Data** tab runs it for
 you — tick what you want, choose how far back to go, paste your session id, press
 Start pull. Progress streams while it runs and the results import themselves.
 
@@ -329,7 +340,7 @@ the moment the pull starts. `tests/scrape/run.test.ts` and
 Pacing is 3–6 seconds between requests and only one pull runs at a time; two
 passes at once double the request rate, which is what actually gets accounts
 actioned. Nothing here is wired into the background agent — pressing the button
-stays a deliberate act. See [docs/api-imports.md](docs/api-imports.md).
+stays a deliberate act. 
 
 Requires `instagrapi` (`pip3 install instagrapi`). The dashboard checks for it and
 tells you which of the two possible problems you have, since "no python" and "no
