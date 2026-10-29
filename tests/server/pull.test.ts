@@ -49,8 +49,11 @@ describe('POST /api/pull validation', () => {
   it('drops unknown jobs rather than passing them through', async () => {
     // user_info costs one request per person, which is the pattern that gets
     // accounts flagged. It must not be reachable by editing a request body.
+    // Nothing outside PULL_JOBS may be reachable by editing a request body —
+    // user_info costs one request per person, which is the pattern that gets
+    // accounts flagged.
     const r = await app().inject({
-      method: 'POST', url: '/api/pull', payload: { jobs: ['user_info', 'followers'], sessionid: 'x' },
+      method: 'POST', url: '/api/pull', payload: { jobs: ['user_info', 'stories'], sessionid: 'x' },
     });
     expect(r.statusCode).toBe(400);
   });
@@ -61,7 +64,8 @@ describe('GET /api/pull', () => {
     const r = await app().inject({ method: 'GET', url: '/api/pull' });
     expect(r.statusCode).toBe(200);
     const b = r.json();
-    expect(b.jobs.map((j: { id: string }) => j.id)).toEqual(['threads', 'likers', 'comments']);
+    expect(b.jobs.map((j: { id: string }) => j.id))
+      .toEqual(['followers', 'threads', 'likers', 'comments']);
     expect(typeof b.ready).toBe('boolean');
   });
 

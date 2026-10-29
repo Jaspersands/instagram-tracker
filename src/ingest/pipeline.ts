@@ -7,6 +7,43 @@ import { resolveIdentities, applyIdentities } from '../derive/identity.js';
 import { looksIncomplete } from '../derive/sanity.js';
 import { backfillThreads, needsThreadBackfill } from './backfill.js';
 
+
+export interface DeriveResult {
+  lost: string[];
+  gained: string[];
+  suspicious: boolean;
+}
+
+/**
+ * Diff a newly-written snapshot against the one before it.
+ *
+ * Shared by export ingest and by an API follower pull, so both get the same
+ * rename detection and the same refusal to accept a collapsed follower list.
+ * An interrupted pull looks exactly like a partial export — a short list — and
+ * must be rejected for the same reason: left in place it becomes the baseline
+ * the next snapshot is measured against.
+ */
+export function deriveSnapshot(db: Db, snapshotId: number): DeriveResult {
+  const prevId = previousSnapshotId(db, snapshotId);
+  if (prevId === null) return { lost: [], gained: [], suspicious: false };
+
+  const prev = loadFollowState(db, prevId);
+  const next = loadFollowState(db, snapshotId);
+
+  const raw = diffFollowState(prev, next);
+  const renames = detectRenames(raw, prev, next);
+  const diff = applyRenames(raw, renames);
+
+  if (looksIncomplete(prev.followsMe.size, next.followsMe.size)) {
+    db.prepare('DELETE FROM follow_edge WHERE snapshot_id = ?').run(snapshotId);
+    db.prepare('DELETE FROM snapshot WHERE id = ?').run(snapshotId);
+    return { lost: [], gained: [], suspicious: true };
+  }
+
+  recordEvents(db, snapshotId, diff, renames);
+  return { lost: diff.lostFollowers, gained: diff.gainedFollowers, suspicious: false };
+}
+
 export async function ingestAndDerive(db: Db, zipPath: string) {
   const { snapshotId, skipped } = await ingestArchive(db, zipPath);
   if (skipped) {
@@ -19,36 +56,10 @@ export async function ingestAndDerive(db: Db, zipPath: string) {
   // New DM threads may match display names captured earlier.
   const linked = applyIdentities(db, resolveIdentities(db));
 
-  const prevId = previousSnapshotId(db, snapshotId);
-  if (prevId === null) return { snapshotId, skipped, lost: [] as string[], gained: [] as string[], linked, suspicious: false };
-
-  const prev = loadFollowState(db, prevId);
-  const next = loadFollowState(db, snapshotId);
-
-  const raw = diffFollowState(prev, next);
-  const renames = detectRenames(raw, prev, next);
-  const diff = applyRenames(raw, renames);
-
-  // A collapse means the export is partial or not an export at all — the
-  // followers are absent, not departed. Recording it would name a thousand
-  // people who never left.
-  const suspicious = looksIncomplete(prev.followsMe.size, next.followsMe.size);
-  if (suspicious) {
-    // Meta's scheduled transfers can deliver only what changed since the last
-    // one: October's followers_1.json held 5 new followers, not the 1,115 the
-    // account has. Suppressing the diff is not enough — leaving the partial
-    // follow graph in place makes it the baseline for the *next* export, which
-    // would then report a thousand people as newly gained. Drop the follow
-    // graph and keep the snapshot's interactions, which are genuinely additive.
-    db.prepare('DELETE FROM follow_edge WHERE snapshot_id = ?').run(snapshotId);
-    db.prepare('DELETE FROM snapshot WHERE id = ?').run(snapshotId);
-    return { snapshotId, skipped, lost: [] as string[], gained: [] as string[], linked, suspicious };
-  }
-
-  recordEvents(db, snapshotId, diff, renames);
-
-  return {
-    snapshotId, skipped, lost: diff.lostFollowers,
-    gained: diff.gainedFollowers, linked, suspicious,
-  };
+  // A collapse means the export is partial or not an export at all — Meta's
+  // scheduled transfers deliver only what changed since the last one, and
+  // October's followers file held 5 new followers against 1,115 actual. The
+  // followers are absent, not departed.
+  const d = deriveSnapshot(db, snapshotId);
+  return { snapshotId, skipped, lost: d.lost, gained: d.gained, linked, suspicious: d.suspicious };
 }

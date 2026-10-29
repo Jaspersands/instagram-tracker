@@ -3,8 +3,9 @@ import type { Db } from '../db/open.js';
 import { importLikersCsv, isLikersCsv } from './likers.js';
 import { importThreadsCsv, isThreadsCsv } from './threads.js';
 import { importCommentsCsv, isCommentsCsv } from './comments.js';
+import { importFollowersCsv, isFollowersCsv } from './followers.js';
 
-export type ApiCsvKind = 'likers' | 'threads' | 'comments' | 'unknown';
+export type ApiCsvKind = 'likers' | 'threads' | 'comments' | 'followers' | 'unknown';
 
 /**
  * Which importer a CSV belongs to, decided by its header rather than its
@@ -13,6 +14,7 @@ export type ApiCsvKind = 'likers' | 'threads' | 'comments' | 'unknown';
 export function classifyApiCsv(filePath: string): ApiCsvKind {
   let head: string;
   try { head = readFileSync(filePath, 'utf8').slice(0, 600); } catch { return 'unknown'; }
+  if (isFollowersCsv(head)) return 'followers';
   if (isLikersCsv(head)) return 'likers';
   if (isCommentsCsv(head)) return 'comments';
   if (isThreadsCsv(head)) return 'threads';
@@ -22,6 +24,20 @@ export function classifyApiCsv(filePath: string): ApiCsvKind {
 export function importApiCsv(db: Db, filePath: string): { kind: ApiCsvKind; summary: string } {
   const kind = classifyApiCsv(filePath);
   switch (kind) {
+    case 'followers': {
+      const s = importFollowersCsv(db, filePath);
+      if (s.skipped) {
+        return { kind, summary: s.snapshotId > 0
+          ? 'follower list unchanged since the last snapshot'
+          : 'no follower rows in that file' };
+      }
+      if (s.suspicious) {
+        return { kind, summary: `only ${s.followers} followers returned — far fewer than the last ` +
+          'snapshot, so the pull was almost certainly cut short. Snapshot discarded; run it again.' };
+      }
+      return { kind, summary: `snapshot taken · ${s.followers} followers · ${s.following} following · ` +
+        `${s.gained.length} gained · ${s.lost.length} unfollowed` };
+    }
     case 'likers': {
       const s = importLikersCsv(db, filePath);
       return { kind, summary: `${s.posts} posts · ${s.likeEvents} new likes · ${s.people} people · ` +

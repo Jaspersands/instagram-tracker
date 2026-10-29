@@ -7,7 +7,7 @@ import { importApiCsv } from '../ingest/apiCsv.js';
 import { resolveIdentities, applyIdentities } from '../derive/identity.js';
 import { preflight, SCRAPE_SCRIPT } from './python.js';
 
-export const PULL_JOBS = ['threads', 'likers', 'comments'] as const;
+export const PULL_JOBS = ['followers', 'threads', 'likers', 'comments'] as const;
 export type PullJob = (typeof PULL_JOBS)[number];
 
 export function isPullJob(v: unknown): v is PullJob {
@@ -16,6 +16,12 @@ export function isPullJob(v: unknown): v is PullJob {
 
 /** Roughly what each job costs, for an honest estimate before you commit to it. */
 export const JOB_INFO: Record<PullJob, { label: string; note: string; perPost: boolean }> = {
+  followers: {
+    label: 'Followers and following',
+    note: 'The complete lists. This is the only pull that makes unfollower detection work — '
+      + "Instagram's scheduled exports only send who's new, never the full list.",
+    perPost: false,
+  },
   threads: {
     label: 'DM threads',
     note: 'Names the real account behind each DM thread. Cheapest and most valuable.',

@@ -23,7 +23,7 @@ import random
 import sys
 import time
 
-JOBS = ("likers", "threads", "comments")
+JOBS = ("followers", "likers", "threads", "comments")
 
 # Instagram lets you pin three posts to the top of your profile, and the feed
 # endpoint returns them first regardless of age. Asking it for "the newest 3"
@@ -158,6 +158,45 @@ def job_comments(cl, medias, out_dir, lo, hi):
     return path
 
 
+def job_followers(cl, out_dir, lo, hi):
+    """The complete follower and following lists.
+
+    This is the one the export cannot give. Meta's scheduled transfers are
+    incremental — October's followers file held 5 new followers against an
+    account with 1,115 — so a scheduled export can never be diffed as a
+    snapshot. The private API returns the whole list, which is what unfollower
+    detection actually needs.
+
+    Cheap: a page carries 100-200 users, so a few thousand followers is a
+    handful of requests, not one per person.
+    """
+    path = os.path.join(out_dir, "followers.csv")
+    me = cl.user_id
+
+    emit(event="status", job="followers", message="Fetching your followers…")
+    followers = cl.user_followers(me, use_cache=False, amount=0)
+    emit(event="progress", job="followers", done=1, total=2,
+         message="%d follower(s)" % len(followers))
+    pace(lo, hi)
+
+    emit(event="status", job="followers", message="Fetching who you follow…")
+    following = cl.user_following(me, use_cache=False, amount=0)
+    emit(event="progress", job="followers", done=2, total=2,
+         message="%d following" % len(following))
+
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["direction", "username", "full_name", "user_id"])
+        for u in followers.values():
+            w.writerow(["follows_me", u.username, u.full_name, u.pk])
+        for u in following.values():
+            w.writerow(["i_follow", u.username, u.full_name, u.pk])
+
+    emit(event="status", job="followers",
+         message="Wrote %d followers and %d following." % (len(followers), len(following)))
+    return path
+
+
 def job_threads(cl, out_dir, lo, hi):
     """Roughly 5-10 requests, and the highest value per request in the system:
     it reports the same thread id the export names its folders with, next to the
@@ -282,7 +321,12 @@ def main() -> int:
 
     files = []
     try:
-        # Threads first: cheapest, and the most valuable per request.
+        # Followers first: it is the only job that produces a snapshot, and the
+        # one the export cannot supply.
+        if "followers" in jobs:
+            emit(event="job", job="followers", message="Followers and following")
+            files.append(("followers", job_followers(cl, args.out, lo, hi)))
+        # Threads next: cheapest, and the most valuable per request.
         if "threads" in jobs:
             emit(event="job", job="threads", message="DM threads")
             files.append(("threads", job_threads(cl, args.out, lo, hi)))
