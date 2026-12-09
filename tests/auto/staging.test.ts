@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, chmodSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, basename } from 'node:path';
 import { needsStaging, stageExport } from '../../src/auto/staging.js';
@@ -105,5 +105,34 @@ describe('an interrupted staging must not become the cache', () => {
     const second = stageExport(src, cache);
     expect(second).toBe(first);
     expect(existsSync(join(second, 'marker.json'))).toBe(true);
+  });
+});
+
+describe('a staging copy that fails', () => {
+  it('removes its own partial copy instead of leaving it in the cache', () => {
+    // Drive files that have not downloaded fail the copy with errno -11, every
+    // hour; each attempt left a <name>.partial-<pid> folder behind.
+    const src = mkdtempSync(join(tmpdir(), 'src-'));
+    writeFileSync(join(src, 'a.json'), '{}');
+    writeFileSync(join(src, 'b.json'), '{}');
+    chmodSync(join(src, 'b.json'), 0o000);
+    const cache = mkdtempSync(join(tmpdir(), 'cache-'));
+    try {
+      expect(() => stageExport(src, cache)).toThrow();
+    } finally {
+      chmodSync(join(src, 'b.json'), 0o644);
+    }
+    expect(readdirSync(cache)).toEqual([]);
+  });
+
+  it('clears partial copies another process left for a different export', () => {
+    const cache = mkdtempSync(join(tmpdir(), 'cache-'));
+    mkdirSync(join(cache, 'meta-2026-Nov-07-18-22-26.partial-86584'));
+    const src = mkdtempSync(join(tmpdir(), 'src-'));
+    writeFileSync(join(src, 'a.json'), '{}');
+
+    stageExport(src, cache);
+
+    expect(readdirSync(cache).filter((n) => n.includes('.partial-'))).toEqual([]);
   });
 });

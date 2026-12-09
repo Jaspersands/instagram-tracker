@@ -41,9 +41,17 @@ export function loadFollowState(db: Db, snapshotId: number): FollowState {
   return state;
 }
 
+/**
+ * The snapshot to diff against: the latest earlier one that holds a follow
+ * graph. A snapshot with no edges at all is never a real picture of an account
+ * with followers — diffing against one reported every follower as newly gained.
+ */
 export function previousSnapshotId(db: Db, snapshotId: number): number | null {
   const row = db.prepare(
-    `SELECT id FROM snapshot WHERE id < ? ORDER BY id DESC LIMIT 1`,
+    `SELECT s.id FROM snapshot s
+      WHERE s.id < ?
+        AND EXISTS (SELECT 1 FROM follow_edge e WHERE e.snapshot_id = s.id)
+      ORDER BY s.id DESC LIMIT 1`,
   ).get(snapshotId) as { id: number } | undefined;
   return row?.id ?? null;
 }

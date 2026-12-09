@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtempSync, copyFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -76,5 +76,35 @@ describe('refreshAll', () => {
     const r = await refreshAll(openDb(':memory:'), [dir]);
     expect(r.captures).toHaveLength(1);
     expect(r.captures[0].rows).toBe(2);
+  });
+});
+
+describe('refreshAll with an export that cannot be processed', () => {
+  // A Drive export whose files had not downloaded threw while being copied,
+  // and the throw ended the whole sweep: every export after it was skipped,
+  // every hour, for as long as that one stayed unreadable.
+  it('still ingests the exports after it, and says what happened', async () => {
+    const dir = folderWith(['alice', 'bob'], ['alice']);
+    writeFileSync(join(dir, 'instagram-jasper-2026-07-01-ccc.zip'), 'not really a zip');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const r = await refreshAll(openDb(':memory:'), [dir]);
+    log.mockRestore();
+
+    expect(r.archives).toHaveLength(3);
+    const byName = (n: string) => r.archives.find((a) => a.name.includes(n))!;
+    expect(byName('ccc').skipped).toBe(true);
+    expect(byName('ccc').note).toMatch(/could not be read/);
+    expect(byName('bbb').lost).toEqual(['bob']);
+  });
+
+  it('does not report a refused partial export as ingested', async () => {
+    const many = Array.from({ length: 100 }, (_, i) => `user${i}`);
+    const r = await refreshAll(openDb(':memory:'), [folderWith(many, ['just_one'])]);
+
+    const partial = r.archives[1];
+    expect(partial.skipped).toBe(true);
+    expect(partial.note).toMatch(/partial/);
+    expect(r.newUnfollowers).toEqual([]);
   });
 });

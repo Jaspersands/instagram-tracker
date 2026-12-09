@@ -1330,15 +1330,22 @@ function renderRun(run) {
 }
 
 /* ================================================================= boot */
+// Error text is raw; it goes into innerHTML below, so escape it first.
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
 function describeRefresh(r) {
   const ingested = r.archives.filter((a) => !a.skipped);
   const caps = r.captures.filter((c) => !c.skipped && c.rows > 0);
+  // Exports found but not used, and why: still downloading, partial, unreadable.
+  const held = r.archives.filter((a) => a.skipped && a.note).map((a) =>
+    `<span class="dim">${esc(a.name)}: ${esc(a.note)}</span>`);
   if (r.found === 0) {
     return '<b>Nothing found in your folders.</b> <span class="dim">Watching: ' +
       r.scanned.join(' · ') + '</span>';
   }
   if (!ingested.length && !caps.length && !r.likers.length) {
-    return `<b>Up to date.</b> <span class="dim">Nothing new across ${plural(r.scanned.length, 'folder')}.</span>`;
+    return [`<b>Up to date.</b> <span class="dim">Nothing new across ${plural(r.scanned.length, 'folder')}.</span>`,
+      ...held].join('<br>');
   }
   const bits = [];
   for (const a of ingested) {
@@ -1348,6 +1355,7 @@ function describeRefresh(r) {
   for (const c of caps) bits.push(`<b>${c.name}</b>: ${n0(c.rows)} inbound rows`);
   for (const l of r.likers) bits.push(`<b>${l.name}</b>: ${l.summary}`);
   if (r.newUnfollowers.length) bits.push('<span class="dim">Left you: ' + r.newUnfollowers.join(', ') + '</span>');
+  bits.push(...held);
   return bits.join('<br>');
 }
 

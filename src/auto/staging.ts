@@ -47,13 +47,32 @@ export function stageExport(srcDir: string, cacheRoot: string): string {
   if (existsSync(dest)) return dest;
 
   mkdirSync(cacheRoot, { recursive: true });
-  // Clear anything a previously killed run left behind.
+  // Clear anything a previously killed run left behind, for any export: a
+  // partial copy is never reused, and one whose export is never staged again
+  // would otherwise sit here forever. This process's own are left alone, in
+  // case the watcher and a sweep are staging at the same moment.
+  const mine = `.partial-${process.pid}`;
   for (const e of readdirSync(cacheRoot)) {
-    if (e.startsWith(`${name}.partial-`)) {
+    if (e.includes('.partial-') && !e.endsWith(mine)) {
       rmSync(join(cacheRoot, e), { recursive: true, force: true });
     }
   }
-  const tmp = join(cacheRoot, `${name}.partial-${process.pid}`);
+  const tmp = join(cacheRoot, `${name}${mine}`);
+  try {
+    copyJson(srcDir, tmp);
+  } catch (err) {
+    // Usually a Drive file that has not downloaded (errno -11). The next sweep
+    // starts the copy again from scratch, so this one is only clutter.
+    rmSync(tmp, { recursive: true, force: true });
+    throw err;
+  }
+  // Only now is the copy complete enough to be reused.
+  renameSync(tmp, dest);
+
+  return dest;
+}
+
+function copyJson(srcDir: string, tmp: string): void {
   cpSync(srcDir, tmp, {
     recursive: true,
     filter: (src) => {
@@ -67,10 +86,6 @@ export function stageExport(srcDir: string, cacheRoot: string): string {
       return isDir || COPIED_EXTENSIONS.some((e) => src.toLowerCase().endsWith(e));
     },
   });
-  // Only now is the copy complete enough to be reused.
-  renameSync(tmp, dest);
-
-  return dest;
 }
 
 export const STAGE_ROOT = 'data/staged';

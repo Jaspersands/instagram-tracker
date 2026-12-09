@@ -6,6 +6,7 @@ import { ingestCapture } from '../ingest/ingest.js';
 import { isCaptureFile } from '../parse/capture.js';
 import { isExportArchive, isExportDir, nestedExports } from '../auto/discover.js';
 import { resolveIdentities, applyIdentities } from '../derive/identity.js';
+import { localCopyOf } from '../auto/staging.js';
 
 /**
  * chokidar 4 removed glob support, so this watches the directory itself and
@@ -30,6 +31,14 @@ export function watchFolder(
     awaitWriteFinish: { stabilityThreshold: 2000, pollInterval: 200 },
   });
 
+  // An FSWatcher with no 'error' listener throws, and that kills the daemon —
+  // dashboard included. Two everyday causes did exactly that on a loop: a Drive
+  // folder still downloading (errno -11 on scandir) and a file in Downloads the
+  // process may not watch (EPERM). Neither is fatal: the periodic sweep retries.
+  watcher.on('error', (err) => {
+    console.error('watch error (continuing):', err instanceof Error ? err.message : err);
+  });
+
   // A Drive transfer arrives as a directory, and chokidar only fires 'add' for
   // files — so the export-folder branch below was unreachable for exactly the
   // case this exists to handle. Directories come through 'addDir'.
@@ -39,7 +48,9 @@ export function watchFolder(
     // A wrapper fires before its children; let findInputs/refresh handle those.
     if (nestedExports(dirPath).length) return;
     try {
-      const r = await ingestAndDerive(db, dirPath);
+      // Read from a local copy, as a sweep does. Reading a Drive folder in place
+      // hits files that have not downloaded, and every one of them fails.
+      const r = await ingestAndDerive(db, localCopyOf(dirPath));
       if (!r.skipped) {
         onIngest({ zipPath: dirPath, lost: r.lost });
         const b = backupDb(db);
@@ -71,7 +82,7 @@ export function watchFolder(
     const name = zipPath.split('/').pop() ?? '';
     if (!isExportArchive(name) && !isExportDir(name)) return;
     try {
-      const r = await ingestAndDerive(db, zipPath);
+      const r = await ingestAndDerive(db, localCopyOf(zipPath));
       if (!r.skipped) {
         onIngest({ zipPath, lost: r.lost });
         // An export is a point-in-time picture; once ingested, the accumulated

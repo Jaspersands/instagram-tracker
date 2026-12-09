@@ -17,7 +17,22 @@ export interface InteractionRow {
 export interface ImpressionRow { username: string; kind: string; occurredAt: number | null }
 export interface ActivityRow { kind: string; occurredAt: number | null; permalink: string | null }
 export interface DmThreadRow { threadId: string; folderName: string | null; placeholder: string }
-export interface FileRow { path: string; sourceId: string | null; count: number }
+export interface FileRow {
+  path: string; sourceId: string | null; count: number;
+  /**
+   * Reading or parsing the file threw. Kept apart from a count of 0, because
+   * they mean opposite things: an empty followers file says you have no
+   * followers, an unreadable one says nothing at all. A Google Drive file that
+   * has not downloaded yet fails every read (errno -11), and recording it as
+   * empty produced a snapshot of zero followers.
+   */
+  unreadable?: true;
+}
+
+/** Does this file carry the follow graph, which a snapshot cannot be without? */
+export function isFollowGraphFile(path: string): boolean {
+  return matchSource(path)?.target.kind === 'follow_edge';
+}
 
 export interface RowSink {
   followEdge(r: FollowEdgeRow): void;
@@ -38,25 +53,29 @@ export async function parseArchive(zipPath: string, sink: RowSink): Promise<void
     // items() would unwrap only the first of them. raw() is required here.
     if (isMessageFile(src.path)) {
       let count = 0;
+      let unreadable = false;
       try {
         count = parseMessageThread(await src.raw(), sink);
       } catch {
         // One unreadable thread must not abort the archive.
+        unreadable = true;
       }
-      sink.file({ path: src.path, sourceId: 'dm_thread', count });
+      sink.file({ path: src.path, sourceId: 'dm_thread', count, ...(unreadable && { unreadable }) });
       return;
     }
 
     const special = SPECIAL.find((m) => m.match.test(src.path));
     if (special) {
       let n = 0;
-      try { for await (const item of src.items()) { special.handle(item, sink); n++; } } catch { /* skip */ }
-      sink.file({ path: src.path, sourceId: special.id, count: n });
+      let unreadable = false;
+      try { for await (const item of src.items()) { special.handle(item, sink); n++; } } catch { unreadable = true; }
+      sink.file({ path: src.path, sourceId: special.id, count: n, ...(unreadable && { unreadable }) });
       return;
     }
 
     const def = matchSource(src.path);
     let count = 0;
+    let unreadable = false;
 
     try {
       for await (const raw of src.items()) {
@@ -88,10 +107,12 @@ export async function parseArchive(zipPath: string, sink: RowSink): Promise<void
         }
       }
     } catch {
-      // A single unreadable file must not abort the archive.
+      // A single unreadable file must not abort the archive — but it must not
+      // pass for an empty one either.
+      unreadable = true;
     }
 
-    sink.file({ path: src.path, sourceId: def?.id ?? null, count });
+    sink.file({ path: src.path, sourceId: def?.id ?? null, count, ...(unreadable && { unreadable }) });
   });
 }
 

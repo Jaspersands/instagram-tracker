@@ -10,7 +10,11 @@ import { resolveIdentities, applyIdentities } from '../derive/identity.js';
 export interface RefreshResult {
   scanned: string[];
   found: number;
-  archives: { name: string; skipped: boolean; staged: boolean; gained: number; lost: string[] }[];
+  archives: {
+    name: string; skipped: boolean; staged: boolean; gained: number; lost: string[];
+    /** Why a found export was not ingested, when it was not a repeat. */
+    note?: string;
+  }[];
   captures: { name: string; skipped: boolean; rows: number }[];
   likers: { name: string; kind: string; summary: string }[];
   newUnfollowers: string[];
@@ -34,14 +38,28 @@ export async function refreshAll(db: Db, dirs?: string[]): Promise<RefreshResult
   };
 
   for (const a of [...archives].reverse()) {
-    // Cloud mounts are on-demand filesystems; copy locally before reading.
-    const path = localCopyOf(a.path);
-    const r = await ingestAndDerive(db, path);
-    result.archives.push({
-      name: basename(a.path), skipped: r.skipped, staged: needsStaging(a.path),
-      gained: r.gained.length, lost: r.lost,
-    });
-    result.newUnfollowers.push(...r.lost);
+    const base = { name: basename(a.path), staged: needsStaging(a.path) };
+    // Each export on its own: one that cannot be read yet (a Drive folder still
+    // downloading) used to throw out of the loop and end the sweep, so every
+    // export after it waited as long as that one stayed unreadable.
+    try {
+      // Cloud mounts are on-demand filesystems; copy locally before reading.
+      const r = await ingestAndDerive(db, localCopyOf(a.path));
+      const note = r.notReady ? 'still downloading, will retry'
+        : r.suspicious ? 'partial export (only recent changes), not used'
+        : undefined;
+      result.archives.push({
+        ...base, skipped: r.skipped, gained: r.gained.length, lost: r.lost,
+        ...(note && { note }),
+      });
+      result.newUnfollowers.push(...r.lost);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`could not ingest ${a.path}: ${msg}`);
+      result.archives.push({
+        ...base, skipped: true, gained: 0, lost: [], note: `could not be read, will retry: ${msg}`,
+      });
+    }
   }
 
   for (const c of [...captures].reverse()) {

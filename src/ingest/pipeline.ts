@@ -45,21 +45,29 @@ export function deriveSnapshot(db: Db, snapshotId: number): DeriveResult {
 }
 
 export async function ingestAndDerive(db: Db, zipPath: string) {
-  const { snapshotId, skipped } = await ingestArchive(db, zipPath);
+  // A collapse means the export is partial or not an export at all — Meta's
+  // scheduled transfers deliver only what changed since the last one, and
+  // October's followers file held 5 new followers against 1,115 actual. The
+  // followers are absent, not departed. The check runs inside the ingest's
+  // final transaction, so a crash cannot leave a snapshot that skipped it.
+  let d: DeriveResult = { lost: [], gained: [], suspicious: false };
+  const { snapshotId, skipped, notReady } = await ingestArchive(db, zipPath, (id) => {
+    d = deriveSnapshot(db, id);
+  });
+  if (notReady) {
+    return { snapshotId, skipped: true, notReady: true, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
+  }
   if (skipped) {
     // An export seen before a table existed never populates it. Catch up here,
     // where every refresh passes, so the fix needs no command from anyone.
     if (needsThreadBackfill(db)) await backfillThreads(db, zipPath);
-    return { snapshotId, skipped, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
+    return { snapshotId, skipped, notReady: false, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
   }
 
   // New DM threads may match display names captured earlier.
   const linked = applyIdentities(db, resolveIdentities(db));
 
-  // A collapse means the export is partial or not an export at all — Meta's
-  // scheduled transfers deliver only what changed since the last one, and
-  // October's followers file held 5 new followers against 1,115 actual. The
-  // followers are absent, not departed.
-  const d = deriveSnapshot(db, snapshotId);
-  return { snapshotId, skipped, lost: d.lost, gained: d.gained, linked, suspicious: d.suspicious };
+  // A refused export left nothing behind, so it was not ingested: reporting it
+  // as fresh logged "ingested" and took a backup on every sweep.
+  return { snapshotId, skipped: d.suspicious, notReady: false, lost: d.lost, gained: d.gained, linked, suspicious: d.suspicious };
 }

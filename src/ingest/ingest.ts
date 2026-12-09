@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, statSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { Db } from '../db/open.js';
-import { parseArchive } from '../parse/parseArchive.js';
+import { parseArchive, isFollowGraphFile } from '../parse/parseArchive.js';
 import { createDbSink, accountId } from './dbSink.js';
 import { parseCapture, CAPTURE_KIND_MAP } from '../parse/capture.js';
 
@@ -106,15 +106,45 @@ export function takenAtFromPath(path: string, mtimeSeconds: number): number {
   return Number.isNaN(ms) ? mtimeSeconds : Math.floor(ms / 1000);
 }
 
+/** Snapshots this process is writing right now, which must not be swept away. */
+const inFlight = new Set<number>();
+
+/**
+ * Remove export snapshots whose ingest never finished.
+ *
+ * An export snapshot is complete once its manifest is written, which happens
+ * last and in the same transaction as the collapse check. A row without one was
+ * left by a process that died mid-parse, and it is worse than nothing: it holds
+ * no followers, it charts as a zero, and because it carries the export's owner
+ * and date, every later sweep skipped the real export as already ingested.
+ */
+export function purgeUnfinishedSnapshots(db: Db): number {
+  const rows = db.prepare(
+    `SELECT id FROM snapshot WHERE source = 'export' AND manifest_json IS NULL`,
+  ).all() as { id: number }[];
+  const del = db.prepare('DELETE FROM snapshot WHERE id = ?');
+  let n = 0;
+  for (const { id } of rows) if (!inFlight.has(id)) n += del.run(id).changes;
+  return n;
+}
+
 export async function ingestArchive(
   db: Db,
   zipPath: string,
+  /**
+   * Runs after parsing, in the same transaction that marks the snapshot
+   * finished. It may delete the snapshot (a collapsed follower list), and no
+   * crash can leave a snapshot that skipped this check but looks complete.
+   */
+  finish: (snapshotId: number) => void = () => {},
 ): Promise<{ snapshotId: number; skipped: boolean; notReady?: boolean }> {
   // Still syncing: come back on the next sweep rather than recording an empty
   // snapshot that would poison every future diff.
   if (countExportFiles(zipPath) === 0) {
     return { snapshotId: -1, skipped: true, notReady: true };
   }
+
+  purgeUnfinishedSnapshots(db);
 
   const sha = await fingerprintExport(zipPath);
 
@@ -144,19 +174,41 @@ export async function ingestArchive(
     ).run(takenAt, now, sha, zipPath, ownerFromPath(zipPath)).lastInsertRowid,
   );
 
-  const sink = createDbSink(db, snapshotId);
-  await parseArchive(zipPath, sink);
-  sink.flush();
+  inFlight.add(snapshotId);
+  try {
+    const sink = createDbSink(db, snapshotId);
+    await parseArchive(zipPath, sink);
+    sink.flush();
 
-  // A cloud transfer nests the real export inside a meta-<date> wrapper, so the
-  // owner is not in the path we were handed — it is in the paths inside it.
-  const owner = ownerFromPath(zipPath)
-    ?? sink.files.map((f) => ownerFromPath(f.path)).find((o) => o) ?? null;
+    // The follower list could not be read — a Drive placeholder that has not
+    // downloaded, most likely. Recording it would chart zero followers and
+    // become the baseline the next snapshot is diffed against. Come back later.
+    if (sink.files.some((f) => f.unreadable && isFollowGraphFile(f.path))) {
+      db.prepare('DELETE FROM snapshot WHERE id = ?').run(snapshotId);
+      return { snapshotId: -1, skipped: true, notReady: true };
+    }
 
-  db.prepare('UPDATE snapshot SET manifest_json = ?, owner = COALESCE(owner, ?) WHERE id = ?')
-    .run(JSON.stringify(sink.files), owner, snapshotId);
+    // A cloud transfer nests the real export inside a meta-<date> wrapper, so the
+    // owner is not in the path we were handed — it is in the paths inside it.
+    const owner = ownerFromPath(zipPath)
+      ?? sink.files.map((f) => ownerFromPath(f.path)).find((o) => o) ?? null;
 
-  return { snapshotId, skipped: false };
+    db.transaction(() => {
+      finish(snapshotId);
+      // A no-op if finish() refused the snapshot and deleted it.
+      db.prepare('UPDATE snapshot SET manifest_json = ?, owner = COALESCE(owner, ?) WHERE id = ?')
+        .run(JSON.stringify(sink.files), owner, snapshotId);
+    })();
+
+    return { snapshotId, skipped: false };
+  } catch (err) {
+    // Unreadable archive: remove the row now rather than leave it for the
+    // next ingest's purge.
+    db.prepare('DELETE FROM snapshot WHERE id = ?').run(snapshotId);
+    throw err;
+  } finally {
+    inFlight.delete(snapshotId);
+  }
 }
 
 /**

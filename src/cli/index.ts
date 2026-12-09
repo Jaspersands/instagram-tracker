@@ -133,9 +133,11 @@ switch (cmd) {
     }
 
     for (const a of r.archives) {
-      console.log(a.skipped
-        ? `  = ${a.name} (already ingested)`
-        : `  + ${a.name}: +${a.gained} followers, -${a.lost.length}`);
+      console.log(a.note
+        ? `  ! ${a.name}: ${a.note}`
+        : a.skipped
+          ? `  = ${a.name} (already ingested)`
+          : `  + ${a.name}: +${a.gained} followers, -${a.lost.length}`);
     }
     for (const c of r.captures) {
       console.log(`  + ${c.name}: ${c.skipped ? 'invalid' : c.rows + ' inbound rows'}`);
