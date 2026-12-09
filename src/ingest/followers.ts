@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { Db } from '../db/open.js';
+import { FINISHED } from '../db/snapshots.js';
 import { parseCsv } from '../parse/csv.js';
 import { accountId } from './dbSink.js';
 import { deriveSnapshot } from './pipeline.js';
@@ -77,7 +78,7 @@ export function importFollowersCsv(db: Db, filePath: string, now = Math.floor(Da
   // already know. Carrying it forward keeps "following you since" intact
   // rather than blanking it for everyone the moment a pull replaces an export.
   const prior = new Map<string, number>();
-  const latest = db.prepare('SELECT id FROM snapshot ORDER BY id DESC LIMIT 1').get() as { id: number } | undefined;
+  const latest = db.prepare(`SELECT id FROM snapshot WHERE ${FINISHED} ORDER BY id DESC LIMIT 1`).get() as { id: number } | undefined;
   if (latest) {
     for (const r of db.prepare(
       `SELECT a.username AS username, e.direction AS direction, e.since AS since

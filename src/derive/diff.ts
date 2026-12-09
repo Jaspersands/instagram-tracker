@@ -1,4 +1,5 @@
 import type { Db } from '../db/open.js';
+import { FINISHED } from '../db/snapshots.js';
 
 export interface FollowState {
   followsMe: Map<string, number | null>;
@@ -49,7 +50,7 @@ export function loadFollowState(db: Db, snapshotId: number): FollowState {
 export function previousSnapshotId(db: Db, snapshotId: number): number | null {
   const row = db.prepare(
     `SELECT s.id FROM snapshot s
-      WHERE s.id < ?
+      WHERE s.id < ? AND ${FINISHED}
         AND EXISTS (SELECT 1 FROM follow_edge e WHERE e.snapshot_id = s.id)
       ORDER BY s.id DESC LIMIT 1`,
   ).get(snapshotId) as { id: number } | undefined;

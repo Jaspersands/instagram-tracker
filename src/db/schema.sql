@@ -139,6 +139,15 @@ CREATE TABLE IF NOT EXISTS inbound_capture (
   dedupe_key  TEXT
 );
 
+-- Exports refused as a collapsed follower list (Meta's scheduled transfers,
+-- which hold only what changed). Without a record the sweep re-read each one
+-- every hour, and its few followers were the newest snapshot while it did.
+CREATE TABLE IF NOT EXISTS refused_export (
+  sha256       TEXT PRIMARY KEY,
+  archive_path TEXT,
+  refused_at   INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS ix_edge_snap  ON follow_edge(snapshot_id, direction);
 -- The primary key leads with snapshot_id, so "is this account in the graph at
 -- all?" could not use it and scanned the table once per DM thread: 0.9s of the

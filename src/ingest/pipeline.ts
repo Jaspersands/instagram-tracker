@@ -51,11 +51,15 @@ export async function ingestAndDerive(db: Db, zipPath: string) {
   // followers are absent, not departed. The check runs inside the ingest's
   // final transaction, so a crash cannot leave a snapshot that skipped it.
   let d: DeriveResult = { lost: [], gained: [], suspicious: false };
-  const { snapshotId, skipped, notReady } = await ingestArchive(db, zipPath, (id) => {
+  const { snapshotId, skipped, notReady, refused } = await ingestArchive(db, zipPath, (id) => {
     d = deriveSnapshot(db, id);
   });
   if (notReady) {
     return { snapshotId, skipped: true, notReady: true, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
+  }
+  if (skipped && refused) {
+    // Refused on an earlier sweep; say so again rather than look up to date.
+    return { snapshotId, skipped: true, notReady: false, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: true };
   }
   if (skipped) {
     // An export seen before a table existed never populates it. Catch up here,

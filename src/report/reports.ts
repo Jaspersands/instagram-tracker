@@ -1,4 +1,5 @@
 import type { Db } from '../db/open.js';
+import { FINISHED } from '../db/snapshots.js';
 import { decayedScore } from '../derive/score.js';
 
 export interface UnfollowerRow {
@@ -19,7 +20,7 @@ export function unfollowers(db: Db, now: number): UnfollowerRow[] {
       ORDER BY e.occurred_at DESC`,
   ).all() as { username: string; detectedAt: number; snapshotId: number; accountId: number }[];
 
-  const latest = db.prepare('SELECT MAX(id) AS id FROM snapshot').get() as { id: number };
+  const latest = db.prepare(`SELECT MAX(id) AS id FROM snapshot WHERE ${FINISHED}`).get() as { id: number };
 
   return events.map((e) => {
     const since = (db.prepare(

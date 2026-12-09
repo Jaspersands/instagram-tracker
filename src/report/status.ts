@@ -1,4 +1,5 @@
 import type { Db } from '../db/open.js';
+import { FINISHED } from '../db/snapshots.js';
 
 export interface Status {
   snapshots: number;
@@ -21,9 +22,9 @@ const STALE_DAYS = 30;
 export function status(db: Db, now: number): Status {
   const n = (t: string) => (db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get() as { c: number }).c;
 
-  const snapshots = n('snapshot');
+  const snapshots = n(`snapshot WHERE ${FINISHED}`);
   const last = db.prepare(
-    'SELECT id, taken_at AS takenAt FROM snapshot ORDER BY id DESC LIMIT 1',
+    `SELECT id, taken_at AS takenAt FROM snapshot WHERE ${FINISHED} ORDER BY id DESC LIMIT 1`,
   ).get() as { id: number; takenAt: number | null } | undefined;
 
   const lastExport = last?.takenAt ?? null;

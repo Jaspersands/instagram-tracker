@@ -137,7 +137,7 @@ export async function ingestArchive(
    * crash can leave a snapshot that skipped this check but looks complete.
    */
   finish: (snapshotId: number) => void = () => {},
-): Promise<{ snapshotId: number; skipped: boolean; notReady?: boolean }> {
+): Promise<{ snapshotId: number; skipped: boolean; notReady?: boolean; refused?: boolean }> {
   // Still syncing: come back on the next sweep rather than recording an empty
   // snapshot that would poison every future diff.
   if (countExportFiles(zipPath) === 0) {
@@ -151,6 +151,11 @@ export async function ingestArchive(
   const existing = db.prepare('SELECT id FROM snapshot WHERE sha256 = ?').get(sha) as
     | { id: number } | undefined;
   if (existing) return { snapshotId: existing.id, skipped: true };
+
+  // Refused before. Its contents cannot change without its fingerprint changing.
+  if (db.prepare('SELECT 1 FROM refused_export WHERE sha256 = ?').get(sha)) {
+    return { snapshotId: -1, skipped: true, refused: true };
+  }
 
   const now = Math.floor(Date.now() / 1000);
   const takenAt = takenAtFromPath(zipPath, Math.floor(statSync(zipPath).mtimeMs / 1000));
@@ -193,14 +198,20 @@ export async function ingestArchive(
     const owner = ownerFromPath(zipPath)
       ?? sink.files.map((f) => ownerFromPath(f.path)).find((o) => o) ?? null;
 
-    db.transaction(() => {
+    const refused = db.transaction(() => {
       finish(snapshotId);
-      // A no-op if finish() refused the snapshot and deleted it.
-      db.prepare('UPDATE snapshot SET manifest_json = ?, owner = COALESCE(owner, ?) WHERE id = ?')
-        .run(JSON.stringify(sink.files), owner, snapshotId);
+      const kept = db.prepare('UPDATE snapshot SET manifest_json = ?, owner = COALESCE(owner, ?) WHERE id = ?')
+        .run(JSON.stringify(sink.files), owner, snapshotId).changes > 0;
+      // finish() deleted it: remember that, so the next sweep does not spend a
+      // full read on the same export only to refuse it again.
+      if (!kept) {
+        db.prepare('INSERT OR IGNORE INTO refused_export (sha256, archive_path, refused_at) VALUES (?, ?, ?)')
+          .run(sha, zipPath, Math.floor(Date.now() / 1000));
+      }
+      return !kept;
     })();
 
-    return { snapshotId, skipped: false };
+    return { snapshotId, skipped: false, refused };
   } catch (err) {
     // Unreadable archive: remove the row now rather than leave it for the
     // next ingest's purge.

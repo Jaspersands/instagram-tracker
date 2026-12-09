@@ -1,4 +1,5 @@
 import type { Db } from '../db/open.js';
+import { FINISHED } from '../db/snapshots.js';
 import { isTombstone } from '../derive/tombstone.js';
 import { decayedScore } from '../derive/score.js';
 
@@ -38,7 +39,7 @@ export function ownerUsernames(db: Db): Set<string> {
 }
 
 function latestSnapshotId(db: Db): number | null {
-  return (db.prepare('SELECT MAX(id) AS id FROM snapshot').get() as { id: number | null }).id;
+  return (db.prepare(`SELECT MAX(id) AS id FROM snapshot WHERE ${FINISHED}`).get() as { id: number | null }).id;
 }
 
 /**
@@ -148,7 +149,7 @@ export function overview(db: Db) {
               WHERE e.snapshot_id = s.id AND e.direction = 'follows_me') AS followers,
             (SELECT COUNT(*) FROM follow_edge e
               WHERE e.snapshot_id = s.id AND e.direction = 'i_follow') AS following
-       FROM snapshot s ORDER BY s.id`,
+       FROM snapshot s WHERE ${FINISHED} ORDER BY s.id`,
   ).all() as { id: number; takenAt: number | null; followers: number; following: number }[];
 
   const evt = (kind: string) =>
