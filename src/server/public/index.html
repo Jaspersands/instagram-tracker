@@ -89,7 +89,9 @@ button.btn.primary, a.btn.primary {
   background:var(--s1); border-color:transparent; color:#fff; font-weight:600;
 }
 button.btn.primary:hover:not(:disabled) { filter:brightness(1.08); }
-button.btn.danger { color:var(--bad); border-color:var(--line-2); }
+button.btn.danger, a.btn.danger { color:var(--bad); border-color:var(--line-2); }
+a.iglink { color:var(--muted); font-size:12.5px; padding:3px 6px; margin:-3px -6px; border-radius:6px; }
+a.iglink:hover { color:var(--bad); background:var(--bad-soft); text-decoration:none; }
 button.btn:disabled { opacity:.5; cursor:not-allowed; }
 button.btn.sm, a.btn.sm { padding:5px 10px; font-size:13px; }
 
@@ -523,6 +525,7 @@ function table(mount, cols, rows, opts = {}) {
   const thead = el('thead'), tr = el('tr');
   cols.forEach((c) => {
     const th = el('th', { class: c.num ? 'num' : '', text: c.t, title: c.title });
+    if (c.nosort) { tr.append(th); return; }
     th.onclick = () => { if (sortKey === c.k) asc = !asc; else { sortKey = c.k; asc = !!c.asc; } draw(); };
     tr.append(th);
   });
@@ -737,6 +740,10 @@ async function openPerson(username) {
     head.append(el('p', { class: 'rel', style: 'margin-top:4px' }, [
       relTag(r), el('span', { text: r.followedSince ? '  ·  following you since ' + fmtDate(r.followedSince) : '' }),
     ]));
+    if (!r.unmatched) {
+      head.append(el('p', { style: 'margin-top:12px' }, igLink(r.username,
+        r.iFollow ? 'Unfollow on Instagram ↗' : 'Open on Instagram ↗', 'btn sm' + (r.iFollow ? ' danger' : ''))));
+    }
     if (r.unmatched) {
       head.append(el('p', { class: 'note', style: 'margin-top:8px', text:
         'A display name from a DM folder, not a username. Follow status is unknown until the thread is matched.' }));
@@ -826,6 +833,20 @@ const relTag = (p) => p.unmatched ? tag('warn', 'unmatched DM')
   : tag('mute', 'no follow');
 // A real handle gets an @; a display-name stand-in does not, because it is not one.
 const handle = (p) => (p.unmatched ? p.username : '@' + p.username);
+/**
+ * Instagram offers no way to unfollow from outside its own app, short of driving
+ * your logged-in session, so this links to the profile and you tap Unfollow
+ * there. On a phone instagram.com opens straight into the app.
+ */
+const igUrl = (username) => 'https://www.instagram.com/' + encodeURIComponent(username) + '/';
+function igLink(username, text, cls) {
+  const a = el('a', { class: cls, href: igUrl(username), target: '_blank', rel: 'noopener noreferrer',
+    text, title: 'Opens @' + username + ' on Instagram' });
+  a.onclick = (e) => e.stopPropagation(); // the row behind it opens the drawer
+  return a;
+}
+const unfollowCol = (follows) => ({ k: '_ig', t: '', nosort: true,
+  render: (r) => (follows(r) ? igLink(r.username, 'Unfollow ↗', 'iglink') : document.createTextNode('')) });
 
 /* ================================================================= today */
 function renderToday() {
@@ -879,6 +900,7 @@ function renderToday() {
     { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
     { k: 'detectedAt', t: 'noticed', render: (r) => ago(r.detectedAt) },
     { k: 'daysLasted', t: 'days', num: true },
+    unfollowCol((r) => r.iStillFollow),
   ], STATE.unfollowers.slice(0, 8), {
     sort: 'detectedAt',
     empty: ov.snapshots.length < 2 ? 'Needs a second export to compare against.' : 'Nobody has left.',
@@ -941,6 +963,7 @@ function renderPeople() {
   table('#people', [
     { k: 'username', t: 'who', asc: true, who: true, render: handle },
     { k: 'iFollow', t: 'follow', render: relTag },
+    unfollowCol((r) => r.iFollow && !r.unmatched),
     { k: 'score', t: 'closeness', num: true, mag: true, render: (r) => relScore(r.score) },
     { k: 'lastInteraction', t: 'last touch', render: (r) => ago(r.lastInteraction) },
     ...optional,
