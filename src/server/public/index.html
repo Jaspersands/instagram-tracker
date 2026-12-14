@@ -148,6 +148,33 @@ button.tile:hover .go { opacity:1; }
 .tag.bad  { background:var(--bad-soft);  color:var(--bad); }
 .tag.mute { background:var(--sunk); color:var(--muted); }
 .unchecked { color:var(--muted); font-size:12px; cursor:help; }
+tr.more td { text-align:center; padding:12px; background:var(--sunk); }
+tr.more .count { margin-right:8px; }
+
+/* connections: pick one list at a time */
+.views { display:flex; gap:18px; flex-wrap:wrap; margin-bottom:20px; }
+.views .group { min-width:0; }
+.views .group .sectitle { margin:0 0 8px; }
+.views .cards { display:grid; gap:10px; }
+.viewcard {
+  text-align:left; font:inherit; color:inherit; cursor:pointer; height:100%;
+  background:var(--surface); border:1px solid var(--line); border-radius:var(--r2);
+  padding:12px 14px; box-shadow:var(--shadow-1); display:flex; flex-direction:column; gap:2px;
+}
+.viewcard:hover { border-color:var(--line-2); background:var(--sunk); }
+.viewcard[aria-pressed="true"] { border-color:var(--s1); background:var(--s1-soft); }
+.viewcard .t { font-size:13.5px; font-weight:620; }
+.viewcard .v { font-size:22px; font-weight:640; letter-spacing:-0.02em; font-variant-numeric:tabular-nums; line-height:1.2; }
+.viewcard .d { font-size:12px; color:var(--muted); line-height:1.35; }
+@media (max-width:760px) {
+  .views { gap:12px; margin-bottom:14px; }
+  .views .group { flex:1 1 100% !important; }
+  /* The list is the point; on a phone the picker shrinks to names and counts. */
+  .viewcard { padding:8px 10px; }
+  .viewcard .d { display:none; }
+  .viewcard .t { font-size:12.5px; }
+  .viewcard .v { font-size:18px; }
+}
 .rel { font-size:12.5px; color:var(--ink-2); }
 .toolbar { display:flex; gap:9px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
 .toolbar .spacer { flex:1 1 auto; }
@@ -524,6 +551,9 @@ function table(mount, cols, rows, opts = {}) {
   for (const c of cols) if (c.mag) maxOf[c.k] = Math.max(...rows.map((r) => Number(r[c.k]) || 0), 0);
 
   let sortKey = opts.sort || cols[0].k, asc = !!opts.asc;
+  // Long lists show their top rows until asked for the rest: a thousand-row
+  // table is a wall nobody reads, and it made this page tens of screens tall.
+  let showAll = !opts.limit || rows.length <= opts.limit;
   const thead = el('thead'), tr = el('tr');
   cols.forEach((c) => {
     const th = el('th', { class: c.num ? 'num' : '', text: c.t, title: c.title });
@@ -548,7 +578,7 @@ function table(mount, cols, rows, opts = {}) {
       return asc ? c : -c;
     });
     tbody.innerHTML = '';
-    for (const r of sorted) {
+    for (const r of showAll ? sorted : sorted.slice(0, opts.limit)) {
       const row = el('tr', opts.onRow ? { class: 'click' } : {});
       for (const c of cols) {
         const td = el('td', { class: [c.num ? 'num' : '', c.who ? 'who' : ''].filter(Boolean).join(' ') });
@@ -568,6 +598,13 @@ function table(mount, cols, rows, opts = {}) {
       }
       if (opts.onRow) row.onclick = () => opts.onRow(r);
       tbody.append(row);
+    }
+    if (!showAll) {
+      const more = el('button', { class: 'btn sm', text: `Show all ${n0(rows.length)}` });
+      more.onclick = () => { showAll = true; draw(); };
+      tbody.append(el('tr', { class: 'more' }, el('td', { colspan: cols.length }, [
+        el('span', { class: 'count', text: `Top ${n0(opts.limit)} of ${n0(rows.length)}  ` }), more,
+      ])));
     }
   }
   draw();
@@ -807,7 +844,10 @@ const TABS = [
   ['you', 'You'], ['data', 'Data'],
 ];
 let current = 'today';
-function go(id) {
+function go(target) {
+  // "connections/ghosts" opens a tab at one of its lists.
+  const [id, sub] = String(target).split('/');
+  if (id === 'connections' && sub) connView = sub;
   current = id;
   const nav = $('#tabs');
   [...nav.children].forEach((c, i) => c.setAttribute('aria-selected', TABS[i][0] === id));
@@ -819,7 +859,7 @@ function go(id) {
     heatmap('#heat', STATE.habits.heatmap);
     barChart('#months', STATE.habits.byMonth);
   }
-  if (id === 'connections') renderConnections();
+  if (id === 'connections') { renderConnections(); history.replaceState(null, '', '#connections/' + connView); }
   if (id === 'data') loadPull();
   scrollTo({ top: 0 });
 }
@@ -922,9 +962,9 @@ function renderToday() {
     ['followers', latest ? latest.followers : 0, 'people'],
     ['following', latest ? latest.following : 0, 'people'],
     ['mutuals', mutuals, 'people'],
-    ['unfollowers', departureCounts().unfollowed, 'connections', departureCounts().unfollowed > 0,
+    ['unfollowers', departureCounts().unfollowed, 'connections/left', departureCounts().unfollowed > 0,
       departureCounts().gone ? `+ ${plural(departureCounts().gone, 'account')} gone, not unfollows` : null],
-    ['never engaged', ghosts, 'connections'],
+    ['never engaged', ghosts, 'connections/ghosts'],
     ['recorded actions', ov.totalInteractions, 'you'],
   ];
   const box = $('#tiles'); box.innerHTML = '';
@@ -1035,103 +1075,160 @@ function renderPeople() {
 }
 
 /* =========================================================== connections */
-function card(title, note, id) {
+function card(title, note, id, extra) {
   return el('div', { class: 'card flush' }, [
-    el('header', {}, [el('h2', { text: title }), el('p', { class: 'note', text: note })]),
+    el('header', {}, [el('h2', { text: title }), el('p', { class: 'note', text: note }), extra || null]),
     el('div', { class: 'scroll' }, el('table', { id })),
   ]);
 }
-function renderConnections() {
-  const body = $('#conn-body'); body.innerHTML = '';
+
+/**
+ * Connections is six lists, several of them hundreds of rows long. Stacked,
+ * they made the page tens of screens tall, with everything past the first list
+ * effectively out of reach. Instead: pick one list from cards that each say
+ * what it is and how many are in it, and see that list alone.
+ */
+const ROWS = 25;
+let connView = 'left';
+let decayRows = null;
+let decayDays = 90;
+
+function connViews() {
   const d = STATE.inbound || { captures: [], ghosts: [], superfans: [], reciprocity: [] };
-
   const dep = departureCounts();
-  body.append(el('div', { class: 'sectitle', text: 'Who left' }));
-  body.append(card('Stopped following you',
-    `${plural(dep.unfollowed, 'unfollow')} · ${plural(dep.gone, 'account')} ${dep.likely === dep.gone ? 'likely ' : ''}deactivated or deleted` +
-    (dep.back ? ` · ${n0(dep.back)} came back` : '') +
-    '. A name with ? is a guess from the snapshots; "Followers and following" on the Data tab looks each profile up to confirm.',
-    'who-left'));
-  table('#who-left', [
-    { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
-    { k: 'why', t: 'what happened', render: whyTag },
-    { k: 'detectedAt', t: 'noticed', render: (r) => fmtDate(r.detectedAt) },
-    { k: 'daysLasted', t: 'followed you for', num: true, render: (r) => r.daysLasted == null ? '—' : plural(r.daysLasted, 'day') },
-    unfollowCol((r) => r.iStillFollow),
-  ], STATE.unfollowers, { sort: 'detectedAt', onRow: (r) => openPerson(r.username),
-    empty: 'Nobody has left — or there is only one snapshot so far.' });
-
-  body.append(el('div', { class: 'sectitle', text: 'Who engages with you' }));
-  const src = d.captures.length
+  const fromLists = d.captures.length
     ? `From ${plural(d.captures.length, 'captured list')} plus anything pulled from the API.`
     : 'Instagram scopes exports to your own actions, so this comes from lists you pull or capture yourself.';
-  body.append(card('Superfans', src, 'sf'));
-  body.append(card('Reciprocity', 'Biggest imbalances first. Positive means you give more than you get.', 'rc'));
-
-  body.append(el('div', { class: 'sectitle', text: 'Who is drifting' }));
-  body.append(card('Followers who never engage',
-    d.ghosts.length || d.captures.length
-      ? 'They follow you but appear in none of the lists you have. Confidence grows with how much you capture.'
-      : 'Needs at least one complete liker list before this can mean anything.', 'gh'));
-
-  const decayCard = el('div', { class: 'card flush' }, [
-    el('header', {}, [
-      el('h2', { text: 'Mutuals gone quiet' }),
-      el('p', { class: 'note', text: 'Following each other, with nothing between you in the window.' }),
-      (() => {
-        const sel = el('select', { id: 'decaydays', style: 'margin-top:10px' });
-        for (const [v, t] of [[30, 'silent 30 days'], [90, 'silent 90 days'], [180, 'silent 6 months'], [365, 'silent a year']]) {
-          sel.append(el('option', { value: v, text: t, selected: v === 90 }));
-        }
-        sel.onchange = loadDecay;
-        return sel;
-      })(),
-    ]),
-    el('div', { class: 'scroll' }, el('table', { id: 'decay' })),
-  ]);
-  body.append(decayCard);
-  body.append(card('You watch, you never react',
-    'Their posts fill your feed and you leave nothing behind. The clearest one-sided attention in the data.', 'lurk'));
-
-  table('#sf', [
-    { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
-    { k: 'total', t: 'total', num: true, mag: true },
-    { k: 'likesReceived', t: 'likes', num: true },
-    { k: 'commentsReceived', t: 'comments', num: true },
-    { k: 'storyViews', t: 'story views', num: true },
-  ], d.superfans, { sort: 'total', onRow: (r) => openPerson(r.username),
-    empty: 'Nothing inbound yet. Pull post likers from the Data tab to fill this in.' });
-
-  table('#rc', [
-    { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
-    { k: 'youGive', t: 'you → them', num: true },
-    { k: 'theyGive', t: 'them → you', num: true },
-    { k: 'gap', t: 'gap', num: true, render: (r) => (r.gap > 0 ? '+' : '') + n0(r.gap) },
-  ], d.reciprocity, { sort: 'gap', onRow: (r) => openPerson(r.username), empty: 'Nothing to compare yet.' });
-
-  table('#gh', [
-    { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
-    { k: 'followedSince', t: 'has followed you since', render: (r) => fmtDate(r.followedSince) },
-  ], d.ghosts, { sort: 'followedSince', asc: true, onRow: (r) => openPerson(r.username),
-    empty: 'Nothing to show — either everyone engages, or no complete list has been captured yet.' });
-
-  table('#lurk', [
-    { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
-    { k: 'views', t: 'posts seen', num: true, mag: true },
-    { k: 'engagements', t: 'times you reacted', num: true },
-  ], STATE.lurkers, { sort: 'views', onRow: (r) => openPerson(r.username),
-    empty: 'No viewing history in this export.' });
-
-  loadDecay();
+  return [
+    { group: 'Who left', items: [
+      { id: 'left', title: 'Stopped following you', count: (STATE.unfollowers || []).length,
+        blurb: 'Unfollows, and accounts that went away',
+        note: `${plural(dep.unfollowed, 'unfollow')} · ${plural(dep.gone, 'account')} ` +
+          `${dep.likely === dep.gone ? 'likely ' : ''}deactivated or deleted` +
+          (dep.back ? ` · ${n0(dep.back)} came back` : '') +
+          '. A label with ? is a guess from the snapshots; "Followers and following" on the Data tab ' +
+          'looks each profile up to confirm.',
+        render: (id) => table(id, [
+          { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
+          { k: 'why', t: 'what happened', render: whyTag },
+          { k: 'detectedAt', t: 'noticed', render: (r) => fmtDate(r.detectedAt) },
+          { k: 'daysLasted', t: 'followed you for', num: true,
+            render: (r) => r.daysLasted == null ? '—' : plural(r.daysLasted, 'day') },
+          unfollowCol((r) => r.iStillFollow),
+        ], STATE.unfollowers || [], { sort: 'detectedAt', limit: ROWS, onRow: (r) => openPerson(r.username),
+          empty: 'Nobody has left — or there is only one snapshot so far.' }) },
+    ] },
+    { group: 'Who shows up for you', items: [
+      { id: 'superfans', title: 'Superfans', count: d.superfans.length,
+        blurb: 'Who likes and comments on your posts most', note: fromLists,
+        render: (id) => table(id, [
+          { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
+          { k: 'total', t: 'total', num: true, mag: true },
+          { k: 'likesReceived', t: 'likes', num: true },
+          { k: 'commentsReceived', t: 'comments', num: true },
+          { k: 'storyViews', t: 'story views', num: true },
+        ], d.superfans, { sort: 'total', limit: ROWS, onRow: (r) => openPerson(r.username),
+          empty: 'Nothing inbound yet. Pull post likers from the Data tab to fill this in.' }) },
+      { id: 'reciprocity', title: 'Reciprocity', count: d.reciprocity.length,
+        blurb: 'Where the give and take is most lopsided',
+        note: 'Biggest imbalances first. Positive means you give more than you get.',
+        render: (id) => table(id, [
+          { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
+          { k: 'youGive', t: 'you → them', num: true },
+          { k: 'theyGive', t: 'them → you', num: true },
+          { k: 'gap', t: 'gap', num: true, render: (r) => (r.gap > 0 ? '+' : '') + n0(r.gap) },
+        ], d.reciprocity, { sort: 'gap', limit: ROWS, onRow: (r) => openPerson(r.username),
+          empty: 'Nothing to compare yet.' }) },
+    ] },
+    { group: 'Who is drifting', items: [
+      { id: 'ghosts', title: 'Never engage', count: d.ghosts.length,
+        blurb: 'Follow you, but never like or comment',
+        note: d.ghosts.length || d.captures.length
+          ? 'They follow you but appear in none of the lists you have. Confidence grows with how much you capture.'
+          : 'Needs at least one complete liker list before this can mean anything.',
+        render: (id) => table(id, [
+          { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
+          { k: 'followedSince', t: 'has followed you since', render: (r) => fmtDate(r.followedSince) },
+        ], d.ghosts, { sort: 'followedSince', asc: true, limit: ROWS, onRow: (r) => openPerson(r.username),
+          empty: 'Nothing to show — either everyone engages, or no complete list has been captured yet.' }) },
+      { id: 'decay', title: 'Gone quiet', count: decayRows ? decayRows.length : null,
+        blurb: `Mutuals with nothing between you in ${decayDays} days`,
+        note: 'Following each other, with nothing between you in the window.',
+        extra: () => {
+          const sel = el('select', { style: 'margin-top:10px', 'aria-label': 'Silent for' });
+          for (const [v, t] of [[30, 'silent 30 days'], [90, 'silent 90 days'], [180, 'silent 6 months'], [365, 'silent a year']]) {
+            sel.append(el('option', { value: v, text: t, selected: v === decayDays }));
+          }
+          sel.onchange = () => { decayDays = Number(sel.value); decayRows = null; loadDecay(); renderConnections(); };
+          return sel;
+        },
+        render: (id) => {
+          if (!decayRows) return; // loading; renderConnections redraws when it lands
+          table(id, [
+            { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
+            { k: 'daysSilent', t: 'days silent', num: true, mag: true },
+            { k: 'lastInteraction', t: 'last interaction',
+              render: (r) => (r.lastInteraction ? fmtDate(r.lastInteraction) : 'never') },
+          ], decayRows, { sort: 'daysSilent', limit: ROWS, onRow: (r) => openPerson(r.username),
+            empty: 'No quiet mutuals in this window.' });
+        } },
+      { id: 'lurk', title: 'You watch', count: (STATE.lurkers || []).length,
+        blurb: 'Accounts you view but never react to',
+        note: 'Their posts fill your feed and you leave nothing behind. The clearest one-sided attention in the data.',
+        render: (id) => table(id, [
+          { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
+          { k: 'views', t: 'posts seen', num: true, mag: true },
+          { k: 'engagements', t: 'times you reacted', num: true },
+        ], STATE.lurkers || [], { sort: 'views', limit: ROWS, onRow: (r) => openPerson(r.username),
+          empty: 'No viewing history in this export.' }) },
+    ] },
+  ];
 }
-async function loadDecay() {
-  const sel = $('#decaydays'); if (!sel) return;
-  const d = await get('/api/decay?days=' + sel.value);
-  table('#decay', [
-    { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
-    { k: 'daysSilent', t: 'days silent', num: true, mag: true },
-    { k: 'lastInteraction', t: 'last interaction', render: (r) => (r.lastInteraction ? fmtDate(r.lastInteraction) : 'never') },
-  ], d, { sort: 'daysSilent', onRow: (r) => openPerson(r.username), empty: 'No quiet mutuals in this window.' });
+
+function renderConnections() {
+  const body = $('#conn-body'); body.innerHTML = '';
+  const groups = connViews();
+  const all = groups.flatMap((g) => g.items);
+  const view = all.find((v) => v.id === connView) || all[0];
+  connView = view.id;
+
+  const picker = el('div', { class: 'views', role: 'group', 'aria-label': 'Lists' });
+  for (const g of groups) {
+    const cards = el('div', { class: 'cards', style: `grid-template-columns:repeat(${g.items.length},minmax(0,1fr))` });
+    for (const v of g.items) {
+      const b = el('button', { class: 'viewcard', 'aria-pressed': v.id === view.id ? 'true' : 'false' }, [
+        el('span', { class: 't', text: v.title }),
+        el('span', { class: 'v', text: v.count == null ? '…' : n0(v.count) }),
+        el('span', { class: 'd', text: v.blurb }),
+      ]);
+      b.onclick = () => {
+        connView = v.id;
+        history.replaceState(null, '', '#connections/' + v.id);
+        renderConnections();
+      };
+      cards.append(b);
+    }
+    picker.append(el('div', { class: 'group', style: `flex:${Math.max(g.items.length, 1.45)} 1 0` }, [
+      el('div', { class: 'sectitle', text: g.group }), cards,
+    ]));
+  }
+  body.append(picker);
+  // The count on its card needs the rows, so fetch them up front.
+  if (!decayRows && !decayLoading) loadDecay();
+  body.append(card(view.title, view.note, 'conn-list', view.extra ? view.extra() : null));
+  view.render('#conn-list');
+}
+
+let decayLoading = null;
+function loadDecay() {
+  // One request at a time, and the latest window wins.
+  const days = decayDays;
+  decayLoading = get('/api/decay?days=' + days).then((rows) => {
+    if (days !== decayDays) return;
+    decayRows = rows; decayLoading = null;
+    if (current === 'connections') renderConnections();
+  });
+  return decayLoading;
 }
 
 /* =================================================================== you */
@@ -1462,6 +1559,7 @@ $('#refresh').onclick = async () => {
 };
 
 async function loadAll() {
+  decayRows = null; // fetched again on demand, against the fresh data
   const [ov, ppl, unf, lurk, hab, tst, inb, st] = await Promise.all([
     get('/api/overview'), get('/api/people'), get('/api/unfollowers'), get('/api/lurkers'),
     get('/api/habits'), get('/api/taste'), get('/api/inbound'), get('/api/status'),
@@ -1496,7 +1594,7 @@ addEventListener('resize', () => {
 });
 
 const hash = location.hash.slice(1);
-loadAll().then(() => go(TABS.some(([t]) => t === hash) ? hash : 'today'));
+loadAll().then(() => go(TABS.some(([t]) => t === hash.split('/')[0]) ? hash : 'today'));
 </script>
 </body>
 </html>
