@@ -16,7 +16,7 @@ import { localCopyOf } from '../auto/staging.js';
 export function watchFolder(
   db: Db,
   dirs: string | string[],
-  onIngest: (r: { zipPath: string; lost: string[]; captured?: number; linked?: number }) => void,
+  onIngest: (r: { zipPath: string; lost: string[]; vanished?: string[]; captured?: number; linked?: number }) => void,
 ): Promise<void> {
   const watcher = chokidar.watch(Array.isArray(dirs) ? dirs : [dirs], {
     ignoreInitial: false,
@@ -52,7 +52,7 @@ export function watchFolder(
       // hits files that have not downloaded, and every one of them fails.
       const r = await ingestAndDerive(db, localCopyOf(dirPath));
       if (!r.skipped) {
-        onIngest({ zipPath: dirPath, lost: r.lost });
+        onIngest({ zipPath: dirPath, lost: r.lost, vanished: r.vanished });
         const b = backupDb(db);
         console.log(b.path ? `  backed up to ${b.path}` : `  backup failed: ${b.reason}`);
       }
@@ -84,7 +84,7 @@ export function watchFolder(
     try {
       const r = await ingestAndDerive(db, localCopyOf(zipPath));
       if (!r.skipped) {
-        onIngest({ zipPath, lost: r.lost });
+        onIngest({ zipPath, lost: r.lost, vanished: r.vanished });
         // An export is a point-in-time picture; once ingested, the accumulated
         // history is only in this database. Snapshot it while it is fresh.
         const b = backupDb(db);

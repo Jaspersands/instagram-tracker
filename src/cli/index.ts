@@ -101,6 +101,10 @@ switch (cmd) {
   }
 
   case 'report': {
+    const WHY_TEXT = {
+      unfollowed: 'unfollowed you', gone: 'account deactivated or deleted',
+      likely_gone: 'likely deactivated (gone from both lists)', came_back: 'came back',
+    } as const;
     const db = openDb(DB_PATH);
     if (args[0] === 'lurkers') {
       for (const r of lurkGap(db, 25)) {
@@ -114,7 +118,8 @@ switch (cmd) {
       console.log(
         `${r.username.padEnd(24)} left ~${date(r.detectedAt)}  ` +
         `followed ${date(r.followedSince)} (${r.daysLasted ?? '—'}d)  ` +
-        `myScore ${r.myScore.toFixed(1)}${r.iStillFollow ? '  [you still follow them]' : ''}`);
+        `myScore ${r.myScore.toFixed(1)}${r.iStillFollow ? '  [you still follow them]' : ''}  ` +
+        `— ${WHY_TEXT[r.why]}${r.checked ? ' (checked)' : ''}${r.nowUsername ? `, now @${r.nowUsername}` : ''}`);
     }
     break;
   }
@@ -143,7 +148,7 @@ switch (cmd) {
       console.log(`  + ${c.name}: ${c.skipped ? 'invalid' : c.rows + ' inbound rows'}`);
     }
 
-    const msg = unfollowerMessage(r.newUnfollowers);
+    const msg = unfollowerMessage(r.newUnfollowers, r.newVanished);
     if (msg) notify('Instagram Tracker', msg);
 
     console.log('\n' + formatStatus(status(db, now())));
@@ -247,7 +252,7 @@ switch (cmd) {
         const fresh = r.archives.filter((a) => !a.skipped);
         if (fresh.length) {
           console.log(`sweep (${why}): ingested ${fresh.map((a) => a.name).join(', ')}`);
-          const msg = unfollowerMessage(r.newUnfollowers);
+          const msg = unfollowerMessage(r.newUnfollowers, r.newVanished);
           if (msg) notify('Instagram Tracker', msg);
         }
       } catch (err) {
@@ -258,15 +263,14 @@ switch (cmd) {
     if (sweepMinutes > 0) setInterval(() => void sweep('periodic'), sweepMinutes * 60_000);
     console.log(`sweeping every ${sweepMinutes} min`);
 
-    await watchFolder(db, dirs, ({ zipPath, lost, captured, linked }) => {
+    await watchFolder(db, dirs, ({ zipPath, lost, vanished, captured, linked }) => {
       console.log(`ingested ${zipPath}`);
       if (captured !== undefined) console.log(`  ${captured} inbound row(s) captured`);
       if (linked) console.log(`  ${linked} DM thread(s) linked to a profile`);
-      if (lost.length) {
-        console.log(`  ${lost.length} unfollower(s): ${lost.join(', ')}`);
-        const msg = unfollowerMessage(lost);
-        if (msg) notify('Instagram Tracker', msg);
-      }
+      if (lost.length) console.log(`  ${lost.length} unfollower(s): ${lost.join(', ')}`);
+      if (vanished?.length) console.log(`  ${vanished.length} gone from both lists (likely deactivated): ${vanished.join(', ')}`);
+      const msg = unfollowerMessage(lost, vanished);
+      if (msg) notify('Instagram Tracker', msg);
     });
     break;
   }
@@ -287,15 +291,14 @@ switch (cmd) {
     if (!dirs.length) { console.error('usage: watch <folder...>'); process.exit(1); }
     const db = openDb(DB_PATH);
     console.log(`watching for exports and captures:\n  ${dirs.join('\n  ')}`);
-    await watchFolder(db, dirs, ({ zipPath, lost, captured, linked }) => {
+    await watchFolder(db, dirs, ({ zipPath, lost, vanished, captured, linked }) => {
       console.log(`ingested ${zipPath}`);
       if (captured !== undefined) console.log(`  ${captured} inbound row(s) captured`);
       if (linked) console.log(`  ${linked} DM thread(s) linked to a profile`);
-      if (lost.length) {
-        console.log(`  ${lost.length} unfollower(s): ${lost.join(', ')}`);
-        const msg = unfollowerMessage(lost);
-        if (msg) notify('Instagram Tracker', msg);
-      }
+      if (lost.length) console.log(`  ${lost.length} unfollower(s): ${lost.join(', ')}`);
+      if (vanished?.length) console.log(`  ${vanished.length} gone from both lists (likely deactivated): ${vanished.join(', ')}`);
+      const msg = unfollowerMessage(lost, vanished);
+      if (msg) notify('Instagram Tracker', msg);
     });
     break;
   }

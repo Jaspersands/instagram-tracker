@@ -18,6 +18,8 @@ export interface RefreshResult {
   captures: { name: string; skipped: boolean; rows: number }[];
   likers: { name: string; kind: string; summary: string }[];
   newUnfollowers: string[];
+  /** Gone from both lists: likely deactivated, so not announced as unfollowers. */
+  newVanished: string[];
   linked: number;
 }
 
@@ -34,7 +36,7 @@ export async function refreshAll(db: Db, dirs?: string[]): Promise<RefreshResult
 
   const result: RefreshResult = {
     scanned, found: archives.length + captures.length + likers.length,
-    archives: [], captures: [], likers: [], newUnfollowers: [], linked: 0,
+    archives: [], captures: [], likers: [], newUnfollowers: [], newVanished: [], linked: 0,
   };
 
   for (const a of [...archives].reverse()) {
@@ -53,6 +55,7 @@ export async function refreshAll(db: Db, dirs?: string[]): Promise<RefreshResult
         ...(note && { note }),
       });
       result.newUnfollowers.push(...r.lost);
+      result.newVanished.push(...r.vanished);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`could not ingest ${a.path}: ${msg}`);

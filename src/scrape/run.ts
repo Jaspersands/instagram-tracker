@@ -6,6 +6,7 @@ import type { Db } from '../db/open.js';
 import { importApiCsv } from '../ingest/apiCsv.js';
 import { resolveIdentities, applyIdentities } from '../derive/identity.js';
 import { preflight, SCRAPE_SCRIPT } from './python.js';
+import { writeCheckFile } from '../ingest/accounts.js';
 
 export const PULL_JOBS = ['followers', 'threads', 'likers', 'comments'] as const;
 export type PullJob = (typeof PULL_JOBS)[number];
@@ -19,7 +20,8 @@ export const JOB_INFO: Record<PullJob, { label: string; note: string; perPost: b
   followers: {
     label: 'Followers and following',
     note: 'The complete lists. This is the only pull that makes unfollower detection work — '
-      + "Instagram's scheduled exports only send who's new, never the full list.",
+      + "Instagram's scheduled exports only send who's new, never the full list. "
+      + 'Also looks up everyone who left (one request each) to tell an unfollow from a deactivated or deleted account.',
     perPost: false,
   },
   threads: {
@@ -166,6 +168,13 @@ export class PullRunner {
       '--delay-max', String(hi),
     ];
     if (opts.maxPosts) args.push('--max-posts', String(opts.maxPosts));
+    // Who to look up afterwards, to tell an unfollow from a deactivated or
+    // deleted account. Usernames and ids only; nothing secret.
+    if (opts.jobs.includes('followers')) {
+      const checkFile = join(outDir, 'check.json');
+      writeCheckFile(db, checkFile);
+      args.push('--check-file', checkFile);
+    }
 
     const sessionid = opts.sessionid.trim();
     const scrub = makeScrubber(sessionid);

@@ -32,6 +32,7 @@ export interface FollowersImport {
   following: number;
   gained: string[];
   lost: string[];
+  vanished: string[];
   suspicious: boolean;
   displayNames: number;
 }
@@ -42,7 +43,7 @@ export function importFollowersCsv(db: Db, filePath: string, now = Math.floor(Da
 
   const stats: FollowersImport = {
     snapshotId: -1, skipped: false, followers: 0, following: 0,
-    gained: [], lost: [], suspicious: false, displayNames: 0,
+    gained: [], lost: [], vanished: [], suspicious: false, displayNames: 0,
   };
 
   const edges: { username: string; direction: 'follows_me' | 'i_follow'; name: string | null; igId: string | null }[] = [];
@@ -118,6 +119,7 @@ export function importFollowersCsv(db: Db, filePath: string, now = Math.floor(Da
   // interrupted pull returns a short list and must be rejected, not believed.
   const d = deriveSnapshot(db, stats.snapshotId);
   stats.lost = d.lost;
+  stats.vanished = d.vanished;
   stats.gained = d.gained;
   stats.suspicious = d.suspicious;
   return stats;

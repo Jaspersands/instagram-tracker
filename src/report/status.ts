@@ -1,5 +1,6 @@
 import type { Db } from '../db/open.js';
 import { FINISHED } from '../db/snapshots.js';
+import { unfollowers, isRealUnfollow } from './reports.js';
 
 export interface Status {
   snapshots: number;
@@ -84,9 +85,8 @@ export function status(db: Db, now: number): Status {
     accounts: n('account'), interactions: n('interaction'),
     impressions: n('impression'), activity: n('activity'), captures,
     dmThreads, dmLinked,
-    unfollowers: (db.prepare(
-      "SELECT COUNT(*) AS c FROM graph_event WHERE kind = 'lost_follower'",
-    ).get() as { c: number }).c,
+    // Real unfollows only: a deactivated account, or one that came back, did not unfollow you.
+    unfollowers: unfollowers(db, now).filter(isRealUnfollow).length,
     warnings,
   };
 }

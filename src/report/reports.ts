@@ -2,6 +2,18 @@ import type { Db } from '../db/open.js';
 import { FINISHED } from '../db/snapshots.js';
 import { decayedScore } from '../derive/score.js';
 
+/**
+ * Why someone is no longer in your follower list.
+ *
+ * - `unfollowed`: their profile still exists (checked), or nothing suggests otherwise.
+ * - `gone`: their profile was looked up and does not exist: deactivated or deleted.
+ * - `likely_gone`: not looked up yet, but they vanished from your following list
+ *   in the same snapshot. An unfollow only removes them from your followers;
+ *   you would still be following them. An account that disappears takes both.
+ * - `came_back`: they follow you again, so they were away, not gone.
+ */
+export type DepartureWhy = 'unfollowed' | 'gone' | 'likely_gone' | 'came_back';
+
 export interface UnfollowerRow {
   username: string;
   detectedAt: number;
@@ -9,7 +21,16 @@ export interface UnfollowerRow {
   daysLasted: number | null;
   myScore: number;
   iStillFollow: boolean;
+  why: DepartureWhy;
+  /** True when `why` comes from looking the profile up, not from the snapshots. */
+  checked: boolean;
+  checkedAt: number | null;
+  /** Their username now, when the lookup found the account under a new one. */
+  nowUsername: string | null;
 }
+
+/** Only real unfollows. A deactivated account or one that came back is not someone who left you. */
+export const isRealUnfollow = (r: Pick<UnfollowerRow, 'why'>) => r.why === 'unfollowed';
 
 export function unfollowers(db: Db, now: number): UnfollowerRow[] {
   const events = db.prepare(
@@ -39,6 +60,24 @@ export function unfollowers(db: Db, now: number): UnfollowerRow[] {
         WHERE account_id = ? AND direction = 'i_follow' AND snapshot_id = ?`,
     ).get(e.accountId, latest.id);
 
+    const followsMeNow = latest.id > e.snapshotId && Boolean(db.prepare(
+      `SELECT 1 FROM follow_edge
+        WHERE account_id = ? AND direction = 'follows_me' AND snapshot_id = ?`,
+    ).get(e.accountId, latest.id));
+
+    const check = db.prepare(
+      'SELECT status, current_username AS now, checked_at AS at FROM account_check WHERE account_id = ?',
+    ).get(e.accountId) as { status: 'exists' | 'gone'; now: string | null; at: number } | undefined;
+
+    const vanishedBoth = Boolean(db.prepare(
+      `SELECT 1 FROM graph_event
+        WHERE account_id = ? AND snapshot_id = ? AND kind = 'i_unfollowed'`,
+    ).get(e.accountId, e.snapshotId));
+
+    const why: DepartureWhy = followsMeNow ? 'came_back'
+      : check ? (check.status === 'gone' ? 'gone' : 'unfollowed')
+      : vanishedBoth ? 'likely_gone' : 'unfollowed';
+
     return {
       username: e.username,
       detectedAt: e.detectedAt,
@@ -46,6 +85,10 @@ export function unfollowers(db: Db, now: number): UnfollowerRow[] {
       daysLasted: since === null ? null : Math.round((e.detectedAt - since) / 86400),
       myScore: decayedScore(rows, now),
       iStillFollow: Boolean(stillFollow),
+      why,
+      checked: Boolean(check) && !followsMeNow,
+      checkedAt: check?.at ?? null,
+      nowUsername: check?.now && check.now !== e.username ? check.now : null,
     };
   });
 }

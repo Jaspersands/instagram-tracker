@@ -132,6 +132,7 @@ button.tile:hover { border-color:var(--s1); background:var(--s1-soft); }
 .tile .go { color:var(--s1); font-size:12px; margin-top:6px; opacity:0; transition:opacity .12s; }
 button.tile:hover .go { opacity:1; }
 .tile.bad .v { color:var(--bad); }
+.tile .sub { color:var(--muted); font-size:11.5px; margin-top:4px; line-height:1.3; }
 
 /* ---------------------------------------------------------------- bits */
 .pill {
@@ -146,6 +147,7 @@ button.tile:hover .go { opacity:1; }
 .tag.warn { background:var(--warn-soft); color:var(--warn); }
 .tag.bad  { background:var(--bad-soft);  color:var(--bad); }
 .tag.mute { background:var(--sunk); color:var(--muted); }
+.unchecked { color:var(--muted); font-size:12px; cursor:help; }
 .rel { font-size:12.5px; color:var(--ink-2); }
 .toolbar { display:flex; gap:9px; align-items:center; margin-bottom:12px; flex-wrap:wrap; }
 .toolbar .spacer { flex:1 1 auto; }
@@ -333,7 +335,7 @@ svg line.axis { stroke:var(--axis); stroke-width:1; }
     </div>
     <div class="grid2">
       <div class="card flush">
-        <header><h2>Left recently</h2><p class="note">Found by comparing consecutive exports.</p></header>
+        <header><h2>Left recently</h2><p class="note">Unfollowed you, or their account went away — each is labelled.</p></header>
         <div class="scroll"><table id="unf-mini"></table></div>
       </div>
       <div class="card flush">
@@ -740,6 +742,12 @@ async function openPerson(username) {
     head.append(el('p', { class: 'rel', style: 'margin-top:4px' }, [
       relTag(r), el('span', { text: r.followedSince ? '  ·  following you since ' + fmtDate(r.followedSince) : '' }),
     ]));
+    const left = (STATE.unfollowers || []).find((u) => u.username === r.username);
+    if (left) {
+      head.append(el('p', { class: 'rel', style: 'margin-top:8px' }, [
+        whyTag(left), el('span', { class: 'note', text: '  ' + WHY[left.why].tip(left) }),
+      ]));
+    }
     if (!r.unmatched) {
       head.append(el('p', { style: 'margin-top:12px' }, igLink(r.username,
         r.iFollow ? 'Unfollow on Instagram ↗' : 'Open on Instagram ↗', 'btn sm' + (r.iFollow ? ' danger' : ''))));
@@ -845,6 +853,36 @@ function igLink(username, text, cls) {
   a.onclick = (e) => e.stopPropagation(); // the row behind it opens the drawer
   return a;
 }
+/**
+ * Why someone left your follower list. An unfollow and a deactivated account
+ * look the same in a follower list; the follower pull looks each profile up to
+ * tell them apart, and until it has, the snapshots give a strong hint.
+ */
+const WHY = {
+  unfollowed: { cls: 'bad', label: 'unfollowed',
+    tip: (r) => r.checked ? `Their profile is still up (checked ${fmtDate(r.checkedAt)}), so they unfollowed you.`
+      : 'Still following them while they stopped following you: an unfollow. Not looked up yet.' },
+  gone: { cls: 'mute', label: 'deactivated or deleted',
+    tip: (r) => `Their profile was not found when checked ${fmtDate(r.checkedAt)}: the account is deactivated or deleted. ` +
+      '(Instagram shows the same thing when someone blocks you.)' },
+  likely_gone: { cls: 'warn', label: 'likely deactivated',
+    tip: () => 'They vanished from your following list at the same moment. An unfollow only removes them ' +
+      'from your followers, so this is almost always a deactivated or deleted account. Not looked up yet: ' +
+      'run "Followers and following" on the Data tab to confirm.' },
+  came_back: { cls: 'ok', label: 'came back',
+    tip: () => 'Following you again, so the account was away (temporarily deactivated), not gone.' },
+};
+function whyTag(r) {
+  const w = WHY[r.why] || WHY.unfollowed;
+  const t = el('span', { class: 'tag ' + w.cls, text: w.label + (r.nowUsername ? ' · now @' + r.nowUsername : ''),
+    title: w.tip(r) });
+  return r.checked || r.why === 'came_back' ? t : el('span', {}, [t, el('span', { class: 'unchecked', text: ' ?', title: w.tip(r) })]);
+}
+function departureCounts() {
+  const unf = STATE.unfollowers || [];
+  const by = (k) => unf.filter((r) => r.why === k).length;
+  return { unfollowed: by('unfollowed'), gone: by('gone') + by('likely_gone'), likely: by('likely_gone'), back: by('came_back') };
+}
 const unfollowCol = (follows) => ({ k: '_ig', t: '', nosort: true,
   render: (r) => (follows(r) ? igLink(r.username, 'Unfollow ↗', 'iglink') : document.createTextNode('')) });
 
@@ -867,7 +905,10 @@ function renderToday() {
       `<b>${n0(mutuals)}</b> mutual`];
     $('#lede').innerHTML = bits.join(' · ') + '.';
     const tail = [];
-    if (ov.lost) tail.push(`<b>${plural(ov.lost, 'person', 'people')}</b> stopped following you`);
+    const dep = departureCounts();
+    if (dep.unfollowed) tail.push(`<b>${plural(dep.unfollowed, 'person', 'people')}</b> unfollowed you`);
+    if (dep.gone) tail.push(`<b>${plural(dep.gone, 'account')}</b> ${dep.likely === dep.gone ? 'likely ' : ''}deactivated or deleted`);
+    if (dep.back) tail.push(`<b>${n0(dep.back)}</b> came back`);
     if (ov.gained) tail.push(`<b>${n0(ov.gained)}</b> new followers`);
     if (ghosts) tail.push(`<b>${n0(ghosts)}</b> have never engaged with you`);
     $('#since').innerHTML = tail.length
@@ -881,15 +922,17 @@ function renderToday() {
     ['followers', latest ? latest.followers : 0, 'people'],
     ['following', latest ? latest.following : 0, 'people'],
     ['mutuals', mutuals, 'people'],
-    ['unfollowers', ov.lost, 'connections', ov.lost > 0],
+    ['unfollowers', departureCounts().unfollowed, 'connections', departureCounts().unfollowed > 0,
+      departureCounts().gone ? `+ ${plural(departureCounts().gone, 'account')} gone, not unfollows` : null],
     ['never engaged', ghosts, 'connections'],
     ['recorded actions', ov.totalInteractions, 'you'],
   ];
   const box = $('#tiles'); box.innerHTML = '';
-  for (const [k, v, dest, isBad] of tiles) {
+  for (const [k, v, dest, isBad, sub] of tiles) {
     const b = el('button', { class: 'tile' + (isBad ? ' bad' : '') }, [
       el('div', { class: 'v', text: n0(v) }),
       el('div', { class: 'k', text: k }),
+      sub ? el('div', { class: 'sub', text: sub }) : null,
       el('div', { class: 'go', text: 'View →' }),
     ]);
     b.onclick = () => go(dest);
@@ -899,7 +942,7 @@ function renderToday() {
   table('#unf-mini', [
     { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
     { k: 'detectedAt', t: 'noticed', render: (r) => ago(r.detectedAt) },
-    { k: 'daysLasted', t: 'days', num: true },
+    { k: 'why', t: 'what happened', render: whyTag },
     unfollowCol((r) => r.iStillFollow),
   ], STATE.unfollowers.slice(0, 8), {
     sort: 'detectedAt',
@@ -1001,6 +1044,22 @@ function card(title, note, id) {
 function renderConnections() {
   const body = $('#conn-body'); body.innerHTML = '';
   const d = STATE.inbound || { captures: [], ghosts: [], superfans: [], reciprocity: [] };
+
+  const dep = departureCounts();
+  body.append(el('div', { class: 'sectitle', text: 'Who left' }));
+  body.append(card('Stopped following you',
+    `${plural(dep.unfollowed, 'unfollow')} · ${plural(dep.gone, 'account')} ${dep.likely === dep.gone ? 'likely ' : ''}deactivated or deleted` +
+    (dep.back ? ` · ${n0(dep.back)} came back` : '') +
+    '. A name with ? is a guess from the snapshots; "Followers and following" on the Data tab looks each profile up to confirm.',
+    'who-left'));
+  table('#who-left', [
+    { k: 'username', t: 'who', asc: true, who: true, render: (r) => '@' + r.username },
+    { k: 'why', t: 'what happened', render: whyTag },
+    { k: 'detectedAt', t: 'noticed', render: (r) => fmtDate(r.detectedAt) },
+    { k: 'daysLasted', t: 'followed you for', num: true, render: (r) => r.daysLasted == null ? '—' : plural(r.daysLasted, 'day') },
+    unfollowCol((r) => r.iStillFollow),
+  ], STATE.unfollowers, { sort: 'detectedAt', onRow: (r) => openPerson(r.username),
+    empty: 'Nobody has left — or there is only one snapshot so far.' });
 
   body.append(el('div', { class: 'sectitle', text: 'Who engages with you' }));
   const src = d.captures.length

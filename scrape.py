@@ -194,6 +194,82 @@ def job_followers(cl, out_dir, lo, hi):
 
     emit(event="status", job="followers",
          message="Wrote %d followers and %d following." % (len(followers), len(following)))
+    return path, followers
+
+
+# How many people one pull will look up. Each is one request; this keeps a pull
+# after a long gap from turning into hundreds of profile views in a row.
+MAX_CHECKS = 40
+
+
+def who_left(previous, followers):
+    """Who was in `previous` but is not among `followers` now.
+
+    `previous` is a list of {"username", "id"} from the last snapshot;
+    `followers` maps user id to an object with .username and .pk. Matched on id
+    where the last snapshot knew it, so a follower who only renamed is not
+    counted as leaving; on username otherwise.
+    """
+    ids = {str(u.pk) for u in followers.values()}
+    names = {u.username for u in followers.values()}
+    gone = []
+    for p in previous:
+        pid = str(p.get("id") or "")
+        if (pid and pid in ids) or p.get("username") in names:
+            continue
+        gone.append(p)
+    return gone
+
+
+def lookup(cl, target):
+    """Does this account still exist? The same question as opening its profile
+    page, which says "Sorry, this page isn't available" when it does not.
+
+    Returns ("exists", current_username), ("gone", "") or ("error", message).
+    Looked up by id where known: an id survives a rename, so a renamed account
+    is reported under its new name instead of looking deleted.
+    """
+    try:
+        pid = str(target.get("id") or "")
+        info = cl.user_info(pid) if pid else cl.user_info_by_username(target["username"])
+        return "exists", info.username
+    except Exception as e:
+        # instagrapi raises UserNotFound (or a bare 404) for a deactivated or
+        # deleted account. Anything else is a failed request, which says nothing
+        # about the account and must not be recorded as either answer.
+        if type(e).__name__ in ("UserNotFound", "ClientNotFoundError"):
+            return "gone", ""
+        return "error", scrub(e)
+
+
+def job_check_accounts(cl, targets, out_dir, lo, hi):
+    """Look up each person who stopped following you, to tell an unfollow
+    from an account that was deactivated or deleted. One request each."""
+    path = os.path.join(out_dir, "accounts.csv")
+    seen, todo = set(), []
+    for t in targets:
+        key = str(t.get("id") or "") or t.get("username")
+        if key and key not in seen:
+            seen.add(key)
+            todo.append(t)
+    todo = todo[:MAX_CHECKS]
+    total = len(todo)
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["username", "user_id", "status", "current_username", "checked_at"])
+        for i, t in enumerate(todo, 1):
+            status, detail = lookup(cl, t)
+            if status != "error":
+                w.writerow([t["username"], t.get("id") or "", status,
+                            detail if status == "exists" else "", int(time.time())])
+                f.flush()
+            said = {"exists": "profile is up" + ("" if detail == t["username"] else " as @%s" % detail),
+                    "gone": "account not found (deactivated or deleted)",
+                    "error": "could not check: %s" % detail}[status]
+            emit(event="progress" if status != "error" else "warn", job="followers",
+                 done=i, total=total, message="@%s: %s" % (t["username"], said))
+            if i < total:
+                pace(lo, hi)
     return path
 
 
@@ -257,6 +333,9 @@ def main() -> int:
     ap.add_argument("--delay-min", type=float, default=3.0)
     ap.add_argument("--delay-max", type=float, default=6.0)
     ap.add_argument("--max-posts", type=int, default=0, help="0 = every post")
+    ap.add_argument("--check-file", default="",
+                    help='JSON {"previous": [...], "recheck": [...]} of {"username", "id"}: '
+                         "who to look up after the follower pull")
     args = ap.parse_args()
 
     jobs = [j.strip() for j in args.jobs.split(",") if j.strip()]
@@ -325,7 +404,20 @@ def main() -> int:
         # one the export cannot supply.
         if "followers" in jobs:
             emit(event="job", job="followers", message="Followers and following")
-            files.append(("followers", job_followers(cl, args.out, lo, hi)))
+            path, followers = job_followers(cl, args.out, lo, hi)
+            files.append(("followers", path))
+            if args.check_file:
+                with open(args.check_file, encoding="utf-8") as f:
+                    check = json.load(f)
+                # Newly gone first: they are the ones a snapshot is about to
+                # report, and the ones most worth an answer.
+                targets = who_left(check.get("previous", []), followers) + check.get("recheck", [])
+                if targets:
+                    emit(event="status", job="followers",
+                         message="Checking whether %d account(s) that left still exist…"
+                                 % min(len(targets), MAX_CHECKS))
+                    pace(lo, hi)
+                    files.append(("followers", job_check_accounts(cl, targets, args.out, lo, hi)))
         # Threads next: cheapest, and the most valuable per request.
         if "threads" in jobs:
             emit(event="job", job="threads", message="DM threads")

@@ -9,7 +9,14 @@ import { backfillThreads, needsThreadBackfill } from './backfill.js';
 
 
 export interface DeriveResult {
+  /** Stopped following you while you still follow them: an unfollow. */
   lost: string[];
+  /**
+   * Gone from both of your lists at once. An unfollow only removes them from
+   * your followers; an account that is deactivated, deleted, or blocks you
+   * takes both. Recorded as a lost follower, but not announced as an unfollow.
+   */
+  vanished: string[];
   gained: string[];
   suspicious: boolean;
 }
@@ -25,7 +32,7 @@ export interface DeriveResult {
  */
 export function deriveSnapshot(db: Db, snapshotId: number): DeriveResult {
   const prevId = previousSnapshotId(db, snapshotId);
-  if (prevId === null) return { lost: [], gained: [], suspicious: false };
+  if (prevId === null) return { lost: [], vanished: [], gained: [], suspicious: false };
 
   const prev = loadFollowState(db, prevId);
   const next = loadFollowState(db, snapshotId);
@@ -37,11 +44,17 @@ export function deriveSnapshot(db: Db, snapshotId: number): DeriveResult {
   if (looksIncomplete(prev.followsMe.size, next.followsMe.size)) {
     db.prepare('DELETE FROM follow_edge WHERE snapshot_id = ?').run(snapshotId);
     db.prepare('DELETE FROM snapshot WHERE id = ?').run(snapshotId);
-    return { lost: [], gained: [], suspicious: true };
+    return { lost: [], vanished: [], gained: [], suspicious: true };
   }
 
   recordEvents(db, snapshotId, diff, renames);
-  return { lost: diff.lostFollowers, gained: diff.gainedFollowers, suspicious: false };
+  const bothLists = new Set(diff.iUnfollowed);
+  return {
+    lost: diff.lostFollowers.filter((u) => !bothLists.has(u)),
+    vanished: diff.lostFollowers.filter((u) => bothLists.has(u)),
+    gained: diff.gainedFollowers,
+    suspicious: false,
+  };
 }
 
 export async function ingestAndDerive(db: Db, zipPath: string) {
@@ -50,22 +63,22 @@ export async function ingestAndDerive(db: Db, zipPath: string) {
   // October's followers file held 5 new followers against 1,115 actual. The
   // followers are absent, not departed. The check runs inside the ingest's
   // final transaction, so a crash cannot leave a snapshot that skipped it.
-  let d: DeriveResult = { lost: [], gained: [], suspicious: false };
+  let d: DeriveResult = { lost: [], vanished: [], gained: [], suspicious: false };
   const { snapshotId, skipped, notReady, refused } = await ingestArchive(db, zipPath, (id) => {
     d = deriveSnapshot(db, id);
   });
   if (notReady) {
-    return { snapshotId, skipped: true, notReady: true, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
+    return { snapshotId, skipped: true, notReady: true, lost: [] as string[], vanished: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
   }
   if (skipped && refused) {
     // Refused on an earlier sweep; say so again rather than look up to date.
-    return { snapshotId, skipped: true, notReady: false, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: true };
+    return { snapshotId, skipped: true, notReady: false, lost: [] as string[], vanished: [] as string[], gained: [] as string[], linked: 0, suspicious: true };
   }
   if (skipped) {
     // An export seen before a table existed never populates it. Catch up here,
     // where every refresh passes, so the fix needs no command from anyone.
     if (needsThreadBackfill(db)) await backfillThreads(db, zipPath);
-    return { snapshotId, skipped, notReady: false, lost: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
+    return { snapshotId, skipped, notReady: false, lost: [] as string[], vanished: [] as string[], gained: [] as string[], linked: 0, suspicious: false };
   }
 
   // New DM threads may match display names captured earlier.
@@ -73,5 +86,5 @@ export async function ingestAndDerive(db: Db, zipPath: string) {
 
   // A refused export left nothing behind, so it was not ingested: reporting it
   // as fresh logged "ingested" and took a backup on every sweep.
-  return { snapshotId, skipped: d.suspicious, notReady: false, lost: d.lost, gained: d.gained, linked, suspicious: d.suspicious };
+  return { snapshotId, skipped: d.suspicious, notReady: false, lost: d.lost, vanished: d.vanished, gained: d.gained, linked, suspicious: d.suspicious };
 }

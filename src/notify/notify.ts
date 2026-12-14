@@ -22,13 +22,25 @@ export function notifyScript(title: string, body: string): string {
          `with title "${escapeAppleScript(title)}"`;
 }
 
-/** A short, readable line naming who left without overflowing the banner. */
-export function unfollowerMessage(lost: string[]): string | null {
-  if (lost.length === 0) return null;
-  if (lost.length === 1) return `${lost[0]} unfollowed you`;
-  if (lost.length === 2) return `${lost[0]} and ${lost[1]} unfollowed you`;
-  if (lost.length === 3) return `${lost[0]}, ${lost[1]} and ${lost[2]} unfollowed you`;
-  return `${lost.slice(0, 3).join(', ')} and ${lost.length - 3} others unfollowed you`;
+function names(list: string[]): string {
+  if (list.length === 1) return list[0];
+  if (list.length === 2) return `${list[0]} and ${list[1]}`;
+  if (list.length === 3) return `${list[0]}, ${list[1]} and ${list[2]}`;
+  return `${list.slice(0, 3).join(', ')} and ${list.length - 3} others`;
+}
+
+/**
+ * A short, readable line naming who left without overflowing the banner.
+ * `vanished` are accounts gone from both of your lists, which is a deactivated
+ * or deleted account far more often than an unfollow, and is said so.
+ */
+export function unfollowerMessage(lost: string[], vanished: string[] = []): string | null {
+  const parts: string[] = [];
+  if (lost.length) parts.push(`${names(lost)} unfollowed you`);
+  if (vanished.length) {
+    parts.push(`${names(vanished)} ${vanished.length === 1 ? 'is' : 'are'} gone — likely deactivated, not unfollowed`);
+  }
+  return parts.length ? parts.join('. ') : null;
 }
 
 /**

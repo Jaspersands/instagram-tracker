@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb } from '../../src/db/open.js';
@@ -56,6 +56,24 @@ describe('isPullJob', () => {
 });
 
 describe('PullRunner', () => {
+  it('hands a follower pull the list of who to look up, and nothing else does', () => {
+    const { calls, spawnFn, outDir } = harness();
+    const db = openDb(':memory:');
+    new PullRunner().start(db, {
+      sessionid: SECRET, jobs: ['followers'], python: 'py', script: 's.py', outDir, spawnFn,
+    });
+    const args = calls[0].args;
+    const file = args[args.indexOf('--check-file') + 1];
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ previous: [], recheck: [] });
+    expect(readFileSync(file, 'utf8')).not.toContain('71234567');
+
+    const other = harness();
+    new PullRunner().start(db, {
+      sessionid: SECRET, jobs: ['threads'], python: 'py', script: 's.py', outDir: other.outDir, spawnFn: other.spawnFn,
+    });
+    expect(other.calls[0].args).not.toContain('--check-file');
+  });
+
   it('never puts the session id on the command line', () => {
     const { calls, spawnFn, outDir } = harness();
     const r = new PullRunner();

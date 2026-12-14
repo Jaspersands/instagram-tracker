@@ -139,6 +139,16 @@ CREATE TABLE IF NOT EXISTS inbound_capture (
   dedupe_key  TEXT
 );
 
+-- Whether a person who stopped following you still has an account: looked up
+-- by the follower pull, the same answer instagram.com/<username> gives. An
+-- unfollow and a deactivated or deleted account are otherwise identical.
+CREATE TABLE IF NOT EXISTS account_check (
+  account_id       INTEGER PRIMARY KEY REFERENCES account(id) ON DELETE CASCADE,
+  status           TEXT NOT NULL CHECK (status IN ('exists', 'gone')),
+  current_username TEXT,
+  checked_at       INTEGER NOT NULL
+);
+
 -- Exports refused as a collapsed follower list (Meta's scheduled transfers,
 -- which hold only what changed). Without a record the sweep re-read each one
 -- every hour, and its few followers were the newest snapshot while it did.
