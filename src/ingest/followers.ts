@@ -78,16 +78,21 @@ export function importFollowersCsv(db: Db, filePath: string, now = Math.floor(Da
   // The API does not say when someone followed, but the previous snapshot may
   // already know. Carrying it forward keeps "following you since" intact
   // rather than blanking it for everyone the moment a pull replaces an export.
+  //
+  // The most recent date known for each person, from any snapshot, not just
+  // the newest one: an API pull carries no dates of its own, so reading only
+  // the newest snapshot meant one pull taken after an empty or dateless
+  // snapshot lost every date, and each pull after it inherited the loss.
   const prior = new Map<string, number>();
-  const latest = db.prepare(`SELECT id FROM snapshot WHERE ${FINISHED} ORDER BY id DESC LIMIT 1`).get() as { id: number } | undefined;
-  if (latest) {
-    for (const r of db.prepare(
-      `SELECT a.username AS username, e.direction AS direction, e.since AS since
-         FROM follow_edge e JOIN account a ON a.id = e.account_id
-        WHERE e.snapshot_id = ? AND e.since IS NOT NULL`,
-    ).all(latest.id) as { username: string; direction: string; since: number }[]) {
-      prior.set(`${r.direction}|${r.username}`, r.since);
-    }
+  for (const r of db.prepare(
+    `SELECT a.username AS username, e.direction AS direction, e.since AS since
+       FROM follow_edge e
+       JOIN account a ON a.id = e.account_id
+       JOIN snapshot s ON s.id = e.snapshot_id
+      WHERE e.since IS NOT NULL AND ${FINISHED}
+      ORDER BY e.snapshot_id`,
+  ).all() as { username: string; direction: string; since: number }[]) {
+    prior.set(`${r.direction}|${r.username}`, r.since); // later snapshots overwrite earlier
   }
 
   const insSnap = db.prepare(

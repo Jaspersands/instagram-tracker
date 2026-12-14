@@ -149,3 +149,24 @@ describe('the notification', () => {
   });
 });
 
+
+describe('"following you since" across pulls', () => {
+  it('survives a snapshot that had no dates', () => {
+    // An API pull carries no dates; each one inherits them from what came
+    // before. Inheriting only from the newest snapshot lost them all for good
+    // once one dateless snapshot came between.
+    const db = openDb(':memory:');
+    pull(db, [...base, 'ann'], base);
+    db.prepare("UPDATE follow_edge SET since = 12345 WHERE direction = 'follows_me'").run();
+    const second = pull(db, [...base, 'ann', 'new1'], base);
+    db.prepare('UPDATE follow_edge SET since = NULL WHERE snapshot_id = ?').run(second.snapshotId);
+
+    const third = pull(db, [...base, 'ann', 'new1', 'new2'], base);
+
+    const since = db.prepare(
+      `SELECT e.since FROM follow_edge e JOIN account a ON a.id = e.account_id
+        WHERE e.snapshot_id = ? AND a.username = 'ann' AND e.direction = 'follows_me'`,
+    ).get(third.snapshotId) as { since: number | null };
+    expect(since.since).toBe(12345);
+  });
+});
